@@ -46,12 +46,13 @@ final class DesktopConversationSession {
     private let preferences:PetPreferences
     var observedTurns = [ObservedDesktopTurn]()
     private var queueProcesses = [String:Process]()
-    private struct UnconfirmedQueueSubmission {
+    private struct UnconfirmedSubmission {
+        let channel:ProjectSendChannel
         let request:UUID
         let text:String
         let entry:ChatEntry
     }
-    private var unconfirmedQueueSubmissions = [String:UnconfirmedQueueSubmission]()
+    private var unconfirmedSubmissions = [String:UnconfirmedSubmission]()
     private var queuedAfterTurn = [String:String]()
     private let canSend:() -> Bool, isClosing:() -> Bool
     var onChange:() -> Void = {}, onPersist:() -> Void = {}
@@ -73,6 +74,7 @@ final class DesktopConversationSession {
         let trace:TerminalMonitor.Send?
         let channel:ProjectSendChannel
         var waitingForQueue = false
+        var locatingComposer = false
     }
     private var desktopSending = [String:PendingSend]()
     private var coldPreparing = [String:ColdPreparation]()
@@ -86,7 +88,7 @@ final class DesktopConversationSession {
     }
     var hasPendingSend:Bool {!desktopSending.isEmpty}
     func sending(_ key:String) -> Bool {desktopSending[key] != nil}
-    func preparing(_ key:String) -> Bool {coldPreparing[key] != nil || desktopSending[key]?.waitingForQueue == true}
+    func preparing(_ key:String) -> Bool {coldPreparing[key] != nil || desktopSending[key]?.waitingForQueue == true || desktopSending[key]?.locatingComposer == true}
     func cancelPreparation(_ key:String) {
         guard preparing(key),let pending = desktopSending.removeValue(forKey:key) else {return}
         coldPreparing.removeValue(forKey:key)
@@ -98,7 +100,7 @@ final class DesktopConversationSession {
     func replyNote(_ key:String,turnID:String? = nil) -> String? {
         let channel:ProjectSendChannel
         if let pending = desktopSending[key] {channel = pending.channel}
-        else if desktopUnconfirmed.contains(key) {channel = unconfirmedQueueSubmissions[key] == nil ? .legacy : .modern}
+        else if desktopUnconfirmed.contains(key) {channel = unconfirmedSubmissions[key]?.channel ?? .legacy}
         else {channel = preferences.projectSendChannel}
         if let note = desktopReplyNotes[key]?[channel] {return note}
         guard channel == .modern,let turnID,queuedAfterTurn[key] == turnID else {return nil}
@@ -111,7 +113,7 @@ final class DesktopConversationSession {
         cancelPreparation(key)
         desktopSettings.removeValue(forKey:key)
         settingsReady.remove(key)
-        queuedAfterTurn.removeValue(forKey:key); unconfirmedQueueSubmissions.removeValue(forKey:key)
+        queuedAfterTurn.removeValue(forKey:key); unconfirmedSubmissions.removeValue(forKey:key)
         desktopUnconfirmed.remove(key); desktopReplyNotes.removeValue(forKey:key)
         desktopModelNotes.removeValue(forKey:key); desktopModelChecked.removeValue(forKey:key); desktopModelRequests.removeValue(forKey:key)
     }
@@ -119,7 +121,7 @@ final class DesktopConversationSession {
         for key in desktopSending.keys.filter(preparing) {cancelPreparation(key)}
         desktopSettings.removeAll()
         settingsReady.removeAll()
-        queuedAfterTurn.removeAll(); unconfirmedQueueSubmissions.removeAll()
+        queuedAfterTurn.removeAll(); unconfirmedSubmissions.removeAll()
         desktopUnconfirmed.removeAll(); desktopReplyNotes.removeAll()
         desktopModelNotes.removeAll(); desktopModelChecked.removeAll(); desktopModelRequests.removeAll()
     }
@@ -166,6 +168,10 @@ final class DesktopConversationSession {
         guard !isClosing(),canSend(),desktopSending[key] == nil,!desktopUnconfirmed.contains(key),
               let thread = conversation.threadID,let target = target(conversation) else {return}
         queuedAfterTurn.removeValue(forKey:key)
+        if preferences.projectSendChannel == .accessibility {
+            submitUsingAccessibility(text,to:conversation,entry:entry,thread:thread,turn:target.id)
+            return
+        }
         if preferences.projectSendChannel == .modern {
             if target.mode == .start {submitQueued(text,to:conversation,entry:entry,thread:thread,previousTurn:target.id)}
             return
@@ -190,6 +196,65 @@ final class DesktopConversationSession {
             }
         }
         else {send(.existingConnection)}
+    }
+    private func submitUsingAccessibility(_ text:String,to conversation:Conversation,entry:ChatEntry,thread:String,turn:String) {
+        let key = conversation.key, request = UUID()
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        let event = L10n.text(.conversation,"desktopAccessibility.start")+" · macOS \(system.majorVersion).\(system.minorVersion).\(system.patchVersion) · Codex "+(preferences.desktopVersion?.display ?? "—")
+        let trace = TerminalMonitor.active?.begin(.desktopAccessibility,context:TerminalMonitor.context(key,turn:turn),event:event)
+        func note(_ value:String) {
+            desktopReplyNotes[key,default:[:]][.accessibility] = value
+            onChange()
+        }
+        func failed(_ message:String) {trace?.step(message,.warning); note(message)}
+        guard !desktopSending.values.contains(where:{$0.channel == .accessibility}) else {
+            failed(L10n.text(.conversation,"desktopAccessibility.busy")); return
+        }
+        guard DesktopAccessibility.requestPermission() else {
+            failed(L10n.text(.conversation,"desktopAccessibility.permission")); return
+        }
+        desktopSending[key] = PendingSend(id:request,trace:trace,channel:.accessibility,locatingComposer:true)
+        note(L10n.text(.conversation,"desktopAccessibility.locating"))
+        let isCurrent = { [weak self,weak conversation] in
+            guard let self,let conversation else {return false}
+            return self.isCurrent(conversation,thread:thread,request:request)
+        }
+        var awaitingOpen = true
+        DispatchQueue.main.asyncAfter(deadline:.now()+coldTotalTimeout) { [weak self] in
+            guard awaitingOpen,isCurrent(),let self else {return}
+            self.desktopSending.removeValue(forKey:key)
+            failed(L10n.text(.conversation,"desktopAccessibility.navigation"))
+        }
+        CodexConnection.openReplyDestination(thread,isCurrent:isCurrent) { [weak self] result in
+            awaitingOpen = false
+            guard let self,isCurrent() else {return}
+            switch result {
+            case .failure(let error):
+                self.desktopSending.removeValue(forKey:key); trace?.step(TerminalMonitor.errorCode(error),.error); note(error.localizedDescription)
+            case .success(let destination):
+                trace?.step(L10n.text(.conversation,"desktopAccessibility.opened"))
+                DesktopAccessibility.submit(text,thread:thread,application:destination.app,trace:trace,validate:{ pressing in
+                    guard isCurrent(),self.canSend(),self.target(conversation)?.id == turn else {return false}
+                    if pressing {self.desktopSending[key]?.locatingComposer = false}
+                    return true
+                }) { result in
+                    guard isCurrent() else {return}
+                    self.desktopSending.removeValue(forKey:key)
+                    switch result {
+                    case .success:
+                        trace?.step(L10n.text(.conversation,"desktopAccessibility.pressed"),.success)
+                        self.onSubmitted(key,text,entry)
+                        note(L10n.text(.conversation,"desktopAccessibility.pressed"))
+                    case .failure(let error):
+                        if error is DesktopAccessibility.UnconfirmedPress {
+                            self.unconfirmedSubmissions[key] = UnconfirmedSubmission(channel:.accessibility,request:request,text:text,entry:entry)
+                            self.desktopUnconfirmed.insert(key)
+                        }
+                        failed(error.localizedDescription)
+                    }
+                }
+            }
+        }
     }
     private func submitQueued(_ text:String,to conversation:Conversation,entry:ChatEntry,thread:String,previousTurn:String) {
         let key = conversation.key, request = UUID()
@@ -250,7 +315,7 @@ final class DesktopConversationSession {
         case .failure(let error):
             trace?.step(L10n.text(.conversation,"desktopConversationSession.error.text"),.warning)
             desktopReplyNotes[key,default:[:]][.modern] = error.localizedDescription
-            unconfirmedQueueSubmissions[key] = UnconfirmedQueueSubmission(request:request,text:text,entry:entry)
+            unconfirmedSubmissions[key] = UnconfirmedSubmission(channel:.modern,request:request,text:text,entry:entry)
             desktopUnconfirmed.insert(key)
         }
         onChange()
@@ -428,19 +493,19 @@ final class DesktopConversationSession {
         guard desktopUnconfirmed.contains(key) else {return}
         CodexConnection.openConversation(conversation.threadID)
         let alert = NSAlert(); alert.messageText = L10n.text(.conversation,"desktopConversationSession.checkDelivery.messageText")
-        if let submission = unconfirmedQueueSubmissions[key] {
+        if let submission = unconfirmedSubmissions[key] {
             alert.messageText = L10n.text(.conversation,"desktopConversationSession.checkDelivery.messageText.2")
             alert.informativeText = L10n.text(.conversation,"desktopConversationSession.checkDelivery.informativeText")
             alert.addButton(withTitle:L10n.text(.conversation,"desktopConversationSession.checkDelivery.button"))
             alert.addButton(withTitle:L10n.text(.conversation,"desktopConversationSession.checkDelivery.button.2"))
-            alert.addButton(withTitle:L10n.text(.conversation,"desktopConversationSession.checkDelivery.button.3"))
+            alert.addButton(withTitle:L10n.text(.conversation,submission.channel == .accessibility ? "desktopConversationSession.checkDelivery.button.4" : "desktopConversationSession.checkDelivery.button.3"))
             alert.applyAccent()
             alert.beginSheetModal(for:parent) { [weak self] response in
-                guard let self,self.unconfirmedQueueSubmissions[key]?.request == submission.request,
+                guard let self,self.unconfirmedSubmissions[key]?.request == submission.request,
                       self.store.conversations.contains(where:{$0 === conversation}),
                       response == .alertSecondButtonReturn || response == .alertThirdButtonReturn else {return}
-                self.unconfirmedQueueSubmissions.removeValue(forKey:key)
-                self.desktopUnconfirmed.remove(key); self.desktopReplyNotes[key]?[.modern] = nil
+                self.unconfirmedSubmissions.removeValue(forKey:key)
+                self.desktopUnconfirmed.remove(key); self.desktopReplyNotes[key]?[submission.channel] = nil
                 if response == .alertSecondButtonReturn {self.onSubmitted(key,submission.text,submission.entry)}
                 self.onChange()
             }

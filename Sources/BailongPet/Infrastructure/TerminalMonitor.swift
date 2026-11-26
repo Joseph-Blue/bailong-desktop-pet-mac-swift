@@ -45,7 +45,7 @@ final class TerminalMonitor {
     }
 
     enum Module:String {
-        case app, persona, desktop, approval, server, ipc, desktopQueue, bubble, animation, history
+        case app, persona, desktop, approval, server, ipc, desktopQueue, desktopAccessibility, bubble, animation, history
         var title:String {
             switch self {
             case .app:return L10n.text(.diagnostics,"terminalMonitor.title.text")
@@ -54,6 +54,7 @@ final class TerminalMonitor {
             case .approval:return L10n.text(.settings,"identity.templates.text.6")
             case .server:return "app-server"
             case .ipc:return L10n.text(.diagnostics,"terminalMonitor.title.text.4")
+            case .desktopAccessibility:return L10n.text(.settings,"projectSendChannel.option.accessibility")
             case .desktopQueue:return L10n.text(.diagnostics,"terminalMonitor.title.text.5")
             case .bubble:return L10n.text(.diagnostics,"terminalMonitor.title.text.6")
             case .animation:return L10n.text(.diagnostics,"pet.play.text.2")
@@ -63,7 +64,7 @@ final class TerminalMonitor {
         var color:String? {
             switch self {
             case .server:return "1;36"
-            case .ipc,.desktop,.desktopQueue:return "35"
+            case .ipc,.desktop,.desktopQueue,.desktopAccessibility:return "35"
             case .animation:return "94"
             case .bubble:return "32"
             default:return nil

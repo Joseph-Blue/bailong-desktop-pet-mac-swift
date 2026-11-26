@@ -107,6 +107,18 @@ enum DesktopHistoryReader {
         let state = try ReadDatabase(root+"/state_5.sqlite")
         return try !state.rows("SELECT id FROM threads WHERE id=? LIMIT 1",[id]).isEmpty
     }
+    // 使用桌面端名称，未命名时取原始标题；重名会话无法按名称核对。
+    static func uniqueDesktopName(_ id:String) throws -> String? {
+        let root = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? NSHomeDirectory()+"/.codex"
+        let db = try ReadDatabase(root+"/state_5.sqlite")
+        let rows = try db.rows("""
+            WITH target AS (SELECT id, COALESCE(NULLIF(name,''),title) AS name FROM threads WHERE id=? AND archived=0)
+            SELECT name FROM target WHERE name<>'' AND NOT EXISTS (
+                SELECT 1 FROM threads other WHERE other.id<>target.id AND COALESCE(NULLIF(other.name,''),other.title)=target.name
+            )
+            """,[id])
+        return rows.first?["name"]
+    }
     static func recordedReasoningEffort(thread:String,model:String) throws -> String? {
         let root = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? NSHomeDirectory()+"/.codex"
         let state = try ReadDatabase(root+"/state_5.sqlite")

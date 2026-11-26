@@ -24,7 +24,7 @@ struct DesktopQuestionNotice {
         guard let attention,attention.kind == .answer else {return nil}
         let questions = attention.questions
         let editable = !attention.isSensitive && !questions.isEmpty && questions.allSatisfy {!$0.id.isEmpty}
-        if channel == .modern {
+        if channel != .legacy {
             body = Self.openInCodex
             form = nil
             retainsDraft = editable
@@ -82,7 +82,7 @@ final class DesktopSync {
     let chat: ChatController
     private let queue = DispatchQueue(label:L10n.text(.tasks,"desktopSync.queue.label"),qos:.utility,autoreleaseFrequency:.workItem)
     private let permissionHook = DesktopPermissionListener()
-    private var hookChannel:ProjectSendChannel?
+    private var hookEnabled:Bool?
     private var hookStartError:String?
     private let approvalReader = DesktopApprovalReader()
     private var timer: Timer?
@@ -103,7 +103,7 @@ final class DesktopSync {
     private var fingerprints = [String:[String]](), changedAt = [String:Double](), noticedAt = [String:Double]()
     private var running = Set<String>()
     private var skippedQuestionIDs = Set<String>()
-    private var lastQuestionChannel:ProjectSendChannel?
+    private var lastLegacyQuestions:Bool?
     private var clearedBefore = UserDefaults.standard.double(forKey:"desktopHistoryClearedBefore")
     func clearLocalProjection() {
         permissionHook.discard()
@@ -129,15 +129,16 @@ final class DesktopSync {
         self.chat = chat
         permissionHook.canPresent = { [weak chat] in
             guard let pet = chat?.pet else {return false}
-            return pet.preferences.projectSendChannel == .modern && !pet.hidden && pet.preferences.allows(.attention)
+            return pet.preferences.projectSendChannel != .legacy && !pet.hidden && pet.preferences.allows(.attention)
         }
         chat.onHistoryDeleted = { [weak self] conversation in self?.forget(conversation) }
         timer = Timer.scheduledTimer(withTimeInterval:0.2,repeats:true) { [weak self] _ in self?.poll() }
     }
     private func configurePermissionHook(_ channel:ProjectSendChannel) {
-        guard channel != hookChannel else {return}
-        hookChannel = channel; hookStartError = nil
-        guard channel == .modern else {permissionHook.stop(); return}
+        let enabled = channel != .legacy
+        guard enabled != hookEnabled else {return}
+        hookEnabled = enabled; hookStartError = nil
+        guard enabled else {permissionHook.stop(); return}
         queue.async {self.approvalReader.close()}
         do {try permissionHook.start()}
         catch {
@@ -233,8 +234,9 @@ final class DesktopSync {
     private func accept(_ values: [PublicSnapshot]) -> Bool {
         var changed = false
         let channel = chat.pet.preferences.projectSendChannel
-        let channelChanged = lastQuestionChannel != nil && lastQuestionChannel != channel
-        lastQuestionChannel = channel
+        let legacyQuestions = channel == .legacy
+        let channelChanged = lastLegacyQuestions != nil && lastLegacyQuestions != legacyQuestions
+        lastLegacyQuestions = legacyQuestions
         let now = Date().timeIntervalSince1970
         let excluded = Set(chat.store.conversations.filter{!$0.external}.compactMap{$0.threadID}).union(chat.store.deletedThreads)
         let currentActive = Set(values.filter {$0.isLatest && activeStatuses.contains($0.status)}.map(\.key))

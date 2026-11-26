@@ -142,6 +142,10 @@ final class CodexConnection {
     }
     // 仅用于用户主动发送后的会话准备；成功值表示本次是否处于冷启动阶段，失败不降级到首页。
     static func openConversationForReply(_ id:String,isCurrent:@escaping () -> Bool,completion:@escaping (Result<Bool,Error>) -> Void) {
+        openReplyDestination(id,isCurrent:isCurrent) {completion($0.map(\.coldStart))}
+    }
+    static func openReplyDestination(_ id:String,isCurrent:@escaping () -> Bool,
+                                     completion:@escaping (Result<(app:NSRunningApplication,coldStart:Bool),Error>) -> Void) {
         navigationQueue.async {
             let lookup = Result {try DesktopHistoryReader.containsThread(id)}
             DispatchQueue.main.async {
@@ -158,10 +162,11 @@ final class CodexConnection {
                     let configuration = NSWorkspace.OpenConfiguration()
                     configuration.activates = true
                     let coldStart = running == nil || (running?.launchDate.map {Date().timeIntervalSince($0) < 10} == true)
-                    NSWorkspace.shared.open([url],withApplicationAt:app,configuration:configuration) { _,error in
+                    NSWorkspace.shared.open([url],withApplicationAt:app,configuration:configuration) { opened,error in
                         DispatchQueue.main.async {
                             if let error {completion(.failure(error))}
-                            else {completion(.success(coldStart))}
+                            else if let opened,opened.bundleIdentifier == desktopID {completion(.success((opened,coldStart)))}
+                            else {completion(.failure(PetFailure(message:L10n.text(.conversation,"codex.openConversationForReply.message.2"))))}
                         }
                     }
                 } catch {completion(.failure(error))}

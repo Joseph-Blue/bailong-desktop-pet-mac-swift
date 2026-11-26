@@ -343,6 +343,16 @@ final class ChatController {
         if let conversation,conversation.external {
             state.sending = desktopSession.sending(conversation.key); state.unconfirmed = desktopSession.unconfirmed(conversation.key)
             state.desktopPreparing = desktopSession.preparing(conversation.key)
+            if pet.preferences.projectSendChannel == .accessibility {
+                state.modelNote = .viewInCodex
+                state.desktopReady = true
+                state.replyMode = desktopSession.target(conversation)?.mode
+                state.replyNote = desktopSession.replyNote(conversation.key)
+                if state.replyNote == nil && state.replyMode != nil {
+                    state.replyNote = L10n.text(.conversation,"desktopAccessibility.inputHint")
+                }
+                return state
+            }
             if pet.preferences.projectSendChannel == .modern {
                 let target = desktopSession.target(conversation)
                 state.modelNote = .viewInCodex

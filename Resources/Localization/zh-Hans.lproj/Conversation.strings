@@ -77,6 +77,32 @@
 "desktopHistoryReader.read.text" = "需要补充信息，请回到 Codex 处理。";
 "desktopHistoryReader.read.text.2" = "Codex 任务";
 
+/* 桌面端辅助功能发送及开发监视 */
+"desktopAccessibility.inputHint" = "在 Codex 原会话中点击当前提交按钮。";
+"desktopAccessibility.busy" = "桌宠正在操作另一条 Codex 会话，请稍后发送。";
+"desktopAccessibility.permission" = "请在「系统设置 → 隐私与安全性 → 辅助功能」中允许系统提示的应用使用辅助功能，然后再发送。";
+"desktopAccessibility.start" = "开始辅助功能发送";
+"desktopAccessibility.opened" = "已向 Codex 打开原会话链接";
+"desktopAccessibility.locating" = "正在定位 Codex 原会话的聊天框…";
+"desktopAccessibility.tree" = "无法读取 Codex 的辅助功能界面。";
+"desktopAccessibility.foreground" = "Codex 原会话窗口未处于前台，草稿已保留。";
+"desktopAccessibility.navigation" = "无法核对前台 Codex 窗口的会话身份。";
+"desktopAccessibility.matched" = "已核对前台窗口与目标会话";
+"desktopAccessibility.editor" = "未找到目标会话中唯一的聊天框。";
+"desktopAccessibility.editorFound" = "已定位原会话聊天框";
+"desktopAccessibility.read" = "无法读取 Codex 聊天框内容。";
+"desktopAccessibility.draft" = "Codex 聊天框已有待发送内容，请先在原会话中处理。";
+"desktopAccessibility.focus" = "无法聚焦 Codex 聊天框。";
+"desktopAccessibility.write" = "无法通过辅助功能写入 Codex 聊天框，请检查原会话。";
+"desktopAccessibility.filled" = "已写入聊天框，正在核对内容和主提交按钮";
+"desktopAccessibility.readback" = "聊天框内容与本次输入不一致，请在原会话中检查。";
+"desktopAccessibility.button" = "未能定位可用的 Codex 主提交按钮，请在原会话中检查。";
+"desktopAccessibility.buttonFound" = "已定位主提交按钮「%1$@」，执行 AXPress";
+"desktopAccessibility.pressed" = "已点击 Codex 的提交按钮。";
+"desktopAccessibility.pressError" = "Codex 提交按钮操作失败（AX %1$@），请检查原会话。";
+"desktopAccessibility.unconfirmed" = "提交按钮的操作结果待确认，请检查原会话和待发送队列。";
+"desktopAccessibility.changed" = "窗口、聊天框或目标轮次已变化，已停止操作。";
+
 /* desktopQueue */
 "desktopQueue.desktop" = "Codex 桌面端尚未运行。";
 "desktopQueue.queue" = "Codex 桌面端尚未打开消息队列。";

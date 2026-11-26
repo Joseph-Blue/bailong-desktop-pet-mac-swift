@@ -1,7 +1,7 @@
 import AppKit
 
 enum ProjectSendChannel:String, CaseIterable {
-    case modern, legacy
+    case modern, legacy, accessibility
 
     static let key = "projectSendChannel"
     static let group = L10n.text(.settings,"projectSendChannel.group")
@@ -15,7 +15,7 @@ enum ProjectSendChannel:String, CaseIterable {
               let cutoff = SemanticVersion(modernSeries+".0") else {return .modern}
         return current < cutoff ? .legacy : .modern
     }
-    var title:String {self == .modern ? L10n.text(.settings,"projectSendChannel.option.modern") : L10n.text(.settings,"projectSendChannel.option.legacy")}
+    var title:String {L10n.text(.settings,"projectSendChannel.option."+rawValue)}
     static var options:[(String,String)] {allCases.map {($0.rawValue,$0.title)}}
 }
 
