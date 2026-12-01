@@ -120,10 +120,9 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
                 }
                 if counts.length > 0 { Text(AttributedString(counts)).fixedSize() }
                 if !operations.isHidden { NativeControl(view: operations).fixedSize() }
-                Picker(L10n.text(.workspace,"workspaceDiff.layout"), selection: split) {
-                    Text(L10n.text(.workspace,"workspaceDiff.inline")).tag(false)
-                    Text(L10n.text(.workspace,"workspaceDiff.sideBySide")).tag(true)
-                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                AccentSegments(L10n.text(.workspace,"workspaceDiff.layout"),
+                               options:[(false,L10n.text(.workspace,"workspaceDiff.inline")), (true,L10n.text(.workspace,"workspaceDiff.sideBySide"))],
+                               selection:split).fixedSize()
                 if monitor != nil { action("refresh","arrow.clockwise",enabled: request == nil) { [weak self] in self?.monitor?.refresh() } }
             }.controlSize(.small).padding(.horizontal,10).padding(.vertical,8)
             Divider()

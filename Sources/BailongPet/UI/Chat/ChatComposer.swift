@@ -172,7 +172,12 @@ final class ChatComposer: NSObject {
         let width = min(availableScreen, max(540, min(model.naturalLayoutWidth, 640) + 112 + (display.state.showsModelRetry ? 100 : 0)))
         if display.width != width { display.width = width }
         let available = max(100,width-32-80-(display.state.showsModelRetry ? 100 : 0))
-        model.maximumLayoutWidth = min(model.naturalLayoutWidth,available)
+        let note = display.state.showsSteeringHint ? "" : display.state.note
+        let eligible = display.state.conversation != nil && !note.contains(where: { $0.isNewline }) && !note.isEmpty
+        let noteWidth = eligible ? ceil((note as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:11)]).width) + 4 : 0
+        let layout = ModelSummaryLayout.arrange(available:available, statusWidth:noteWidth, desiredModelWidth:model.naturalLayoutWidth)
+        model.maximumLayoutWidth = min(available,layout.modelWidth)
+        if display.inlineStatus != layout.statusInline { display.inlineStatus = layout.statusInline }
         if display.modelWidth != model.layoutWidth { display.modelWidth = model.layoutWidth }
         let height = min(260,max(140,composerInput.contentHeight.rounded(.up)))
         if display.inputHeight != height { display.inputHeight = height }

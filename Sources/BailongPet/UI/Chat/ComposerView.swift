@@ -12,6 +12,7 @@ final class ComposerDisplay: ObservableObject {
     @Published var fontSize: CGFloat = 13
     @Published var preview = ""
     @Published var previewHelp = ""
+    @Published var inlineStatus = false
     @Published var width: CGFloat = 540
 }
 
@@ -43,15 +44,18 @@ struct ComposerView: View {
                 Spacer()
                 if display.closeOnRight { closeButton }
             }
-            HStack {
-                Picker(text("composerControls.text"),selection:Binding(get:{ state.kind },set:chooseMode)) {
-                    ForEach(ConversationKind.allCases,id:\.self) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                Spacer(minLength:4)
-                Text(text("chatWindow.column")).font(.caption).foregroundStyle(.secondary)
-                NativeControl(view:conversationPicker).frame(minWidth:100,maxWidth:240)
+            HStack(spacing:12) {
+                AccentSegments(text("composerControls.text"), options: ConversationKind.allCases.map { ($0, $0.title) },
+                               selection: Binding(get: { state.kind }, set: chooseMode),
+                               font: .systemFont(ofSize: display.fontSize)).fixedSize()
+                Spacer(minLength: 0)
+                HStack(spacing:6) {
+                    Text(text("chatWindow.column")).font(.system(size:12)).foregroundStyle(.secondary).fixedSize()
+                    let preferredWidth = min(240, max(100, conversationPicker.intrinsicContentSize.width))
+                    NativeControl(view:conversationPicker).frame(minWidth:100, idealWidth:preferredWidth, maxWidth:preferredWidth)
+                }
             }
-            NativeControl(view:workspace).fixedSize(horizontal:false,vertical:true)
+            FlexibleNativeControl(view:workspace).fixedSize(horizontal:false,vertical:true)
             if !display.preview.isEmpty { Text(display.preview).font(.caption).lineLimit(1).foregroundStyle(.secondary).help(display.previewHelp) }
             if let failure = display.failure {
                 VStack(alignment:.leading,spacing:8) {
@@ -66,14 +70,15 @@ struct ComposerView: View {
             } else { NativeControl(view:editor).frame(height:display.inputHeight) }
 
             let note = state.showsSteeringHint ? "" : state.note
-            if !note.isEmpty && state.conversation != nil && !note.contains(where: { $0.isNewline }) {
-                ViewThatFits(in:.horizontal) {
-                    HStack { modelRow; Spacer(); Text(note).lineLimit(1).fixedSize().font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-                    VStack(alignment:.leading,spacing:6) { modelRow; status(note) }
-                }
-            } else {
+            HStack(spacing:12) {
                 modelRow
-                if !note.isEmpty { status(note) }
+                Spacer(minLength:0)
+                if display.inlineStatus {
+                    Text(note).font(.system(size:11)).foregroundStyle(.secondary).fixedSize().textSelection(.enabled)
+                }
+            }
+            if !note.isEmpty && !display.inlineStatus {
+                ComposerStatusText(message:note).fixedSize(horizontal:false,vertical:true)
             }
             if state.showsSteeringHint {
                 Text(ChatInputState.steeringHint).fontWeight(.semibold).multilineTextAlignment(.trailing)
@@ -95,8 +100,8 @@ struct ComposerView: View {
                 if state.unconfirmed { Button(text("chatWindow.button.3"),action:check) }
                 Spacer(minLength:0)
                 if display.failure == nil {
-                    Button(action:send) { Label(text("chatViewLayout.configureSendButton.text"),systemImage:"arrow.up") }
-                        .disabled(!display.canSend).buttonStyle(.borderedProminent).help(display.shortcut)
+                    ChatSendButton(enabled:display.canSend, shortcut:display.shortcut,
+                                   font:.systemFont(ofSize:display.fontSize), send:send).fixedSize()
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }.font(.system(size:display.fontSize)).padding(16)
@@ -106,7 +111,7 @@ struct ComposerView: View {
     @ViewBuilder private var modelRow: some View {
         if state.kind != .project || state.conversation != nil {
             HStack(spacing:8) {
-                Text(text("composer.modelRow")).font(.caption).foregroundStyle(.secondary)
+                Text(text("composer.modelRow")).font(.system(size:12)).foregroundStyle(.secondary)
                 if state.kind == .project { NativeControl(view:inherited).frame(width:display.modelWidth) }
                 else { NativeControl(view:model).frame(width:display.modelWidth) }
                 if state.showsModelRetry {
@@ -115,11 +120,34 @@ struct ComposerView: View {
             }
         }
     }
-    private func status(_ message:String) -> some View {
-        ViewThatFits(in:.vertical) {
-            Text(message).fixedSize(horizontal:false,vertical:true)
-            ScrollView { Text(message).frame(maxWidth:.infinity,alignment:.trailing) }.frame(height:96)
-        }.frame(maxHeight:96,alignment:.topTrailing).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.trailing)
-            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+}
+
+// 以相同的 TextKit 行宽测量和显示，短状态自然增高，超过 96pt 可纵向滚动。
+struct ComposerStatusText: NSViewRepresentable {
+    let message: String
+
+    func makeNSView(context: Context) -> GutterScrollView {
+        let scroll = GutterScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.documentView = SelectableRichText(frame: .zero)
+        return scroll
+    }
+    func updateNSView(_ scroll: GutterScrollView, context: Context) {
+        guard let text = scroll.documentView as? SelectableRichText, text.string != message else { return }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .right
+        text.attributedStringValue = NSAttributedString(string: message, attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph
+        ])
+        scroll.contentView.scroll(to: .zero)
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: GutterScrollView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0, width.isFinite,
+              let text = scroll.documentView as? SelectableRichText else { return nil }
+        let bodyWidth = GutterScrollView.documentWidth(for: width)
+        let height = max(16, text.height(for: bodyWidth))
+        text.setFrameSize(NSSize(width:bodyWidth, height:height))
+        return CGSize(width:width, height:min(96, height))
     }
 }

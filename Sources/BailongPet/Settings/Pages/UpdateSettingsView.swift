@@ -22,7 +22,7 @@ struct UpdateSettingsView: View {
         Section {
             let title = settingsText("search.add.text.113")
             SettingsField(title: title, detail: settingsText("settingsWindow.automaticallyCheckUpdates.detail")) {
-                Toggle(title, isOn: preferences.toggleBinding("automaticallyCheckUpdates")).labelsHidden().toggleStyle(.switch)
+                AccentSwitchControl(title, isOn: preferences.toggleBinding("automaticallyCheckUpdates"))
             }
         } header: { header("search.add.text.112", "arrow.triangle.2.circlepath") }
         Section {

@@ -151,9 +151,7 @@ struct AboutSettingsView: View {
                         .labelStyle(.iconOnly).buttonStyle(.borderless).help(L10n.text(.about,"aboutPage.buildContent.text"))
                 }
             }.font(.caption).foregroundStyle(.secondary)
-            Picker("", selection: $page.tab) {
-                ForEach(AboutPageController.Tab.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            AccentSegments(L10n.text(.settings,"sections.about"), options:AboutPageController.Tab.allCases.map { ($0, $0.title) }, selection:$page.tab).fixedSize()
             AboutReadingView(content: page.content(for: page.tab), selectable: page.tab == .thirdPartyNotices)
                 .id(page.tab)
         }.padding(20).modifier(PetAccentTint())

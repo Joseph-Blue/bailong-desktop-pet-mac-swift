@@ -66,6 +66,13 @@ struct SettingsField<Control: View>: View {
     }
 }
 
+private extension VerticalAlignment {
+    enum SliderAxis: AlignmentID {
+        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat { dimensions[VerticalAlignment.center] }
+    }
+    static let sliderAxis = VerticalAlignment(SliderAxis.self)
+}
+
 struct IntegerPreferenceControl: View {
     let title: String
     let unit: String
@@ -73,7 +80,6 @@ struct IntegerPreferenceControl: View {
     let invalidValue: Int?
     @Binding var value: Int
     @ViewState private var draft = ""
-    @ViewState private var dragging: Double?
     @FocusState private var editing: Bool
 
     private func commit() {
@@ -86,30 +92,23 @@ struct IntegerPreferenceControl: View {
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(alignment: .sliderAxis, spacing: 8) {
             TextField(title, text: $draft)
                 .labelsHidden().multilineTextAlignment(.trailing)
                 .frame(width: 54).focused($editing).onSubmit(commit)
             Text(unit).font(.caption).foregroundStyle(.secondary)
             VStack(spacing: 1) {
-                Slider(value: Binding(get: { dragging ?? Double(value) }, set: { newValue in
-                    dragging = newValue
-                    if invalidValue == nil { value = Int(newValue.rounded()) }
-                }), in: Double(range.lowerBound)...Double(range.upperBound), step: 1,
-                onEditingChanged: { active in
-                    if !active, let dragging {
-                        let newValue = Int(dragging.rounded())
-                        if value != newValue { value = newValue }
-                        self.dragging = nil
-                    }
-                })
-                .accessibilityLabel(title)
+                AccentSlider(title, value: Binding(get: { Double(value) }, set: { number in
+                    let result = Int(number.rounded())
+                    if result != value { value = result }
+                }), range: Double(range.lowerBound)...Double(range.upperBound), step: 1, ticks: 7, continuous: invalidValue == nil)
+                    .alignmentGuide(.sliderAxis) { $0[VerticalAlignment.center] }
                 HStack {
                     Text("\(range.lowerBound) \(unit)")
                     Spacer()
                     Text("\(range.upperBound) \(unit)")
                 }.font(.caption2).foregroundStyle(.secondary)
-            }.frame(minWidth: 88, idealWidth: 160, maxWidth: 180)
+            }.frame(minWidth: 88, idealWidth: 180, maxWidth: 180)
         }
         .onAppear { draft = String(value) }
         .onChange(of: value) { _, newValue in if !editing { draft = String(newValue) } }
@@ -133,20 +132,23 @@ struct PreferenceSlider: View {
             guard number.isFinite else { return }
             value = min(range.upperBound, max(range.lowerBound, (number / step).rounded() * step))
         })
-        HStack(spacing: 6) {
+        HStack(alignment: .sliderAxis, spacing: 8) {
             TextField(title, value: selection, format: format)
                 .labelsHidden().multilineTextAlignment(.trailing).frame(width: 52)
             if !suffix.isEmpty { Text(suffix).font(.caption).foregroundStyle(.secondary) }
             VStack(spacing: 2) {
-                Slider(value: selection, in: range, step: step).accessibilityLabel(title)
-                if !(suffix == "%" && range == 0...100) {
+                let showsLimits = !(suffix == "%" && range == 0...100)
+                let steps = Int(((range.upperBound - range.lowerBound) / step).rounded())
+                AccentSlider(title, value: selection, range: range, step: step, ticks: showsLimits ? (steps <= 12 ? steps + 1 : 7) : 0)
+                    .alignmentGuide(.sliderAxis) { $0[VerticalAlignment.center] }
+                if showsLimits {
                     HStack {
                         Text(minimumLabel ?? (range.lowerBound.formatted(format) + " " + suffix))
                         Spacer()
                         Text(range.upperBound.formatted(format) + " " + suffix)
                     }.font(.caption2).foregroundStyle(.secondary)
                 }
-            }.frame(minWidth: 90, idealWidth: 166, maxWidth: 180)
+            }.frame(minWidth: 90, idealWidth: 180, maxWidth: 180)
         }
     }
 }

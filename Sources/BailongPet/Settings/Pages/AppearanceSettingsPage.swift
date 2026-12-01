@@ -63,7 +63,7 @@ struct AppearanceSettingsPage: View {
             slider("bubblePercent", range: 50...150, suffix: "%")
             let aspect = title("bubbleAspectEnabled.title")
             SettingsField(title: aspect) {
-                Toggle(aspect, isOn: preferences.toggleBinding("bubbleAspectEnabled")).labelsHidden().toggleStyle(.switch)
+                AccentSwitchControl(aspect, isOn: preferences.toggleBinding("bubbleAspectEnabled"))
             }
             if preferences.bool("bubbleAspectEnabled") { slider("bubbleAspectRatio", range: 0.6...3, step: 0.1, suffix: ": 1") }
             slider("messageFontSize", range: 11...20, suffix: "pt")
@@ -71,11 +71,9 @@ struct AppearanceSettingsPage: View {
         Section {
             let mode = title("appearanceMode.title")
             SettingsField(title: mode) {
-                Picker(mode, selection: preferences.choiceBinding("appearanceMode")) {
-                    ForEach(AppAppearance.choices, id: \.0) { item in
-                        Label(item.1, systemImage: item.0 == "system" ? "circle.lefthalf.filled" : item.0 == "light" ? "sun.max" : "moon").tag(item.0)
-                    }
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                AccentSegments(mode, options: AppAppearance.choices, selection: preferences.choiceBinding("appearanceMode")) { key in
+                    NSImage(systemSymbolName: key == "system" ? "circle.lefthalf.filled" : key == "light" ? "sun.max" : "moon", accessibilityDescription: nil)
+                }.fixedSize()
             }
             SettingsField(title: title("appearanceMode.title.2")) { palette }
             if preferences.string("accentStyle") == "custom" {
@@ -88,28 +86,28 @@ struct AppearanceSettingsPage: View {
         Section {
             let material = title("bubbleMaterial.title")
             SettingsField(title: material, detail: PetPreferences.glassAvailabilityDescription) {
-                Picker(material, selection: Binding(get: { preferences.usesGlass ? "glass" : "plain" }, set: {
-                    preferences.set($0, for: "bubbleMaterial"); preview.showPreview()
-                })) {
-                    Label { Text(title("bubbleMaterial.option.glass")) } icon: { glassIcon(false) }.tag("glass")
-                    Label(title("bubbleMaterial.option.plain"), systemImage: "rectangle.fill").tag("plain")
-                }.pickerStyle(.segmented).labelsHidden().fixedSize().disabled(!PetPreferences.glassAvailable)
+                AccentSegments(material, options: [("glass", title("bubbleMaterial.option.glass")), ("plain", title("bubbleMaterial.option.plain"))],
+                               selection: Binding(get: { preferences.usesGlass ? "glass" : "plain" }, set: {
+                                   preferences.set($0, for: "bubbleMaterial"); preview.showPreview()
+                               })) { key in
+                    key == "glass" ? glassImage(false) : NSImage(systemSymbolName:"rectangle.fill", accessibilityDescription:nil)
+                }.fixedSize().disabled(!PetPreferences.glassAvailable)
             }
             if preferences.usesGlass {
                 let follow = title("glassFollowsSystem.title")
                 SettingsField(title: follow) {
-                    Toggle(follow, isOn: Binding(get: { preferences.bool("glassFollowsSystem") }, set: {
+                    AccentSwitchControl(follow, isOn: Binding(get: { preferences.bool("glassFollowsSystem") }, set: {
                         preferences.set($0, for: "glassFollowsSystem"); preview.showPreview()
-                    })).toggleStyle(.switch).labelsHidden()
+                    }))
                 }
                 if !preferences.bool("glassFollowsSystem") {
                     let opacity = title("render.text.4")
                     SettingsField(title: opacity) {
                         HStack {
                             glassIcon(false)
-                            Slider(value: Binding(get: { preferences.number("glassOpacity") }, set: {
+                            AccentSlider(opacity, value: Binding(get: { preferences.number("glassOpacity") }, set: {
                                 preferences.set($0, for: "glassOpacity"); preview.showPreview()
-                            }), in: 0...1, onEditingChanged: preview.track).accessibilityLabel(opacity)
+                            }), range: 0...1, ticks: 5, editingChanged: preview.track)
                             glassIcon(true)
                         }.frame(maxWidth: 244)
                     }
@@ -133,9 +131,12 @@ struct AppearanceSettingsPage: View {
             PreferenceSlider(title: label, value: preferences.numberBinding(key), range: range, step: step, suffix: suffix)
         }
     }
-    @ViewBuilder private func glassIcon(_ filled: Bool) -> some View {
+    private func glassImage(_ filled: Bool) -> NSImage? {
         let symbol = "capsule.on.rectangle.liquid.glass" + (filled ? ".fill" : "")
-        if let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(contentsOf: Paths.resources.appendingPathComponent("glass-symbols/" + symbol + ".pdf")) {
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage(contentsOf: Paths.resources.appendingPathComponent("glass-symbols/" + symbol + ".pdf"))
+    }
+    @ViewBuilder private func glassIcon(_ filled: Bool) -> some View {
+        if let icon = glassImage(filled) {
             Image(nsImage: icon).renderingMode(.template).resizable().scaledToFit().frame(width: 19, height: 19)
                 .accessibilityLabel(title(filled ? "glassSymbol.text" : "glassSymbol.text.2"))
         }

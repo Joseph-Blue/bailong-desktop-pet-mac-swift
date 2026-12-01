@@ -79,7 +79,7 @@ struct ActivitySettingsPage: View {
     private func toggle(_ key: String, detail: Bool = false) -> some View {
         let title = settingsText("activity." + key + ".title")
         return SettingsField(title: title, detail: detail ? settingsText("activity." + key + ".detail") : nil) {
-            Toggle(title, isOn: preferences.toggleBinding(key)).labelsHidden().toggleStyle(.switch)
+            AccentSwitchControl(title, isOn: preferences.toggleBinding(key))
         }
     }
     private func slider(_ key: String, range: ClosedRange<Double>, step: Double = 1, suffix: String, detail: Bool = false) -> some View {

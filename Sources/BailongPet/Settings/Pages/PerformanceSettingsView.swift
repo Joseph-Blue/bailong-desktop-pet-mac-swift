@@ -61,7 +61,7 @@ struct PerformanceSettingsView: View {
     private func toggle(_ titleKey: String, _ key: String, _ detail: String? = nil) -> some View {
         let title = settingsText(titleKey)
         return SettingsField(title: title, detail: detail.map(settingsText)) {
-            Toggle(title, isOn: preferences.toggleBinding(key)).labelsHidden().toggleStyle(.switch)
+            AccentSwitchControl(title, isOn: preferences.toggleBinding(key))
         }
     }
 

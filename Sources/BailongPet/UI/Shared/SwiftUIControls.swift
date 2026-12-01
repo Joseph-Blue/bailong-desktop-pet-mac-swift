@@ -55,14 +55,139 @@ struct ReportCopyButton: View {
     }
 }
 
+private struct PetAccentKey: EnvironmentKey {
+    static let defaultValue = Color(nsColor: NSColor.controlAccentColor)
+}
+
+private extension EnvironmentValues {
+    var petAccentColor: Color {
+        get { self[PetAccentKey.self] }
+        set { self[PetAccentKey.self] = newValue }
+    }
+}
+
 struct PetAccentTint: ViewModifier {
     @ViewState private var tint = Color(nsColor: AppAccent.color)
 
     func body(content: Content) -> some View {
-        content.tint(tint)
+        content.tint(tint).accentColor(tint).environment(\.petAccentColor, tint)
             .onReceive(NotificationCenter.default.publisher(for: AppAccent.didChange)) { _ in
                 tint = Color(nsColor: AppAccent.color)
             }
+    }
+}
+
+/// 原生分段按钮使用应用取样色，切换窗口焦点时保留当前选项。
+struct AccentSegments<Value: Equatable>: NSViewRepresentable {
+    let title: String
+    let options: [(Value, String)]
+    @Binding var selection: Value
+    var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
+    var image: ((Value) -> NSImage?)?
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.petAccentColor) private var tint
+
+    init(_ title: String, options: [(Value, String)], selection: Binding<Value>,
+         font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), image: ((Value) -> NSImage?)? = nil) {
+        self.title = title
+        self.options = options
+        self._selection = selection
+        self.font = font
+        self.image = image
+    }
+
+    final class Coordinator: NSObject {
+        var select: (Int) -> Void = { _ in }
+        @objc func changed(_ sender: NSSegmentedControl) { select(sender.selectedSegment) }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: options.map { $0.1 }, trackingMode: .selectOne,
+                                         target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        control.segmentStyle = .rounded
+        return control
+    }
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        control.controlSize = controlSize == .small ? .small : .regular
+        control.font = font
+        control.isEnabled = enabled
+        control.selectedSegmentBezelColor = NSColor(tint)
+        control.setAccessibilityLabel(title)
+        if control.segmentCount != options.count { control.segmentCount = options.count }
+        for (index, option) in options.enumerated() {
+            control.setLabel(option.1, forSegment: index)
+            if let image { control.setImage(image(option.0), forSegment: index) }
+        }
+        control.selectedSegment = options.firstIndex { $0.0 == selection } ?? -1
+        context.coordinator.select = { index in
+            if options.indices.contains(index) { selection = options[index].0 }
+        }
+    }
+}
+
+struct AccentSwitchControl: NSViewRepresentable {
+    let title: String
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.petAccentColor) private var tint
+    @Environment(\.colorScheme) private var scheme
+
+    init(_ title: String, isOn: Binding<Bool>) {
+        self.title = title
+        self._isOn = isOn
+    }
+    final class Coordinator: NSObject {
+        var set: (Bool) -> Void = { _ in }
+        var color: Color?
+        var scheme: ColorScheme?
+        @objc func changed(_ sender: NSSwitch) { set(sender.state == .on) }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSSwitch {
+        let control = NSSwitch()
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.changed(_:))
+        return control
+    }
+    func updateNSView(_ control: NSSwitch, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.set = { isOn = $0 }
+        control.setAccessibilityLabel(title)
+        control.isEnabled = enabled
+        if (control.state == .on) != isOn { control.state = isOn ? .on : .off }
+        if coordinator.color != tint || coordinator.scheme != scheme {
+            NativeAccentTint.apply(to:control)
+            coordinator.color = tint
+            coordinator.scheme = scheme
+        }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSwitch, context: Context) -> CGSize? {
+        nsView.intrinsicContentSize
+    }
+}
+
+struct ChatSendButton: NSViewRepresentable {
+    let enabled: Bool
+    let shortcut: String
+    let font: NSFont
+    let send: () -> Void
+
+    func makeNSView(context: Context) -> ActionButton {
+        let button = ActionButton(L10n.text(.conversation, "chatViewLayout.configureSendButton.text"), send)
+        button.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil)
+        button.imagePosition = .imageLeading
+        button.extraHorizontalPadding = 24
+        button.configureFlexible(font: font)
+        button.keepsAccentWhenInactive = true
+        button.emphasize()
+        return button
+    }
+    func updateNSView(_ button: ActionButton, context: Context) {
+        if button.font != font { button.configureFlexible(font: font) }
+        button.isEnabled = enabled
+        button.hoverHelp = shortcut
+        button.callback = send
     }
 }
 
@@ -80,5 +205,80 @@ struct FlexibleNativeControl: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) {}
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions(by: nsView.fittingSize)
+    }
+}
+
+/// 滑块的绘制、键盘步进与拖动跟踪交给 NSSlider。仅在需要预览时通知拖动起止。
+final class TrackingSlider: NSSlider {
+    var trackingChanged: (Bool) -> Void = { _ in }
+    private(set) var trackingMouse = false
+
+    override func mouseDown(with event: NSEvent) {
+        trackingMouse = true
+        trackingChanged(true)
+        super.mouseDown(with: event)
+        trackingMouse = false
+        trackingChanged(false)
+    }
+}
+
+struct AccentSlider: NSViewRepresentable {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step: Double?
+    var ticks: Int
+    var continuous = true
+    var snapsToTicks = false
+    var editingChanged: (Bool) -> Void = { _ in }
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.petAccentColor) private var tint
+
+    init(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil, ticks: Int,
+         continuous: Bool = true, snapsToTicks: Bool = false, editingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.title = title
+        self._value = value
+        self.range = range
+        self.step = step
+        self.ticks = ticks
+        self.continuous = continuous
+        self.snapsToTicks = snapsToTicks
+        self.editingChanged = editingChanged
+    }
+
+    final class Coordinator: NSObject {
+        var changed: (TrackingSlider) -> Void = { _ in }
+        @objc func slide(_ sender: TrackingSlider) { changed(sender) }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> TrackingSlider {
+        let slider = TrackingSlider()
+        slider.sliderType = .linear
+        slider.isVertical = false
+        slider.tickMarkPosition = .below
+        slider.target = context.coordinator
+        slider.action = #selector(Coordinator.slide(_:))
+        return slider
+    }
+    func updateNSView(_ slider: TrackingSlider, context: Context) {
+        slider.setAccessibilityLabel(title)
+        slider.minValue = range.lowerBound
+        slider.maxValue = range.upperBound
+        slider.numberOfTickMarks = ticks
+        slider.allowsTickMarkValuesOnly = snapsToTicks
+        slider.trackFillColor = NSColor(tint)
+        slider.isContinuous = continuous
+        slider.isEnabled = enabled
+        slider.trackingChanged = editingChanged
+        if !slider.trackingMouse { slider.doubleValue = value }
+        context.coordinator.changed = { sender in
+            let raw = sender.doubleValue
+            let next = step.map { ((raw - range.lowerBound) / $0).rounded() * $0 + range.lowerBound } ?? raw
+            value = min(range.upperBound,max(range.lowerBound,next))
+            if !sender.trackingMouse { editingChanged(false) }
+        }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TrackingSlider, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 180, height: nsView.intrinsicContentSize.height)
     }
 }

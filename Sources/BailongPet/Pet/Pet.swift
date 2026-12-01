@@ -1036,33 +1036,42 @@ final class PetController: NSObject, NSMenuDelegate {
         // Control 点按可由 AppKit 直接分派到右键入口，菜单跟踪需采样实际按下的键。
         let button = event.modifierFlags.contains(.control) && NSEvent.pressedMouseButtons & 1 != 0 ? 0 : event.buttonNumber
         let interval = NSEvent.doubleClickInterval
-        switch gestures.contextDown(button:button, at:NSEvent.mouseLocation, time:event.timestamp, interval:interval) {
-        case .menu: showContextMenu(button:button,deadline:event.timestamp + interval)
+        let point = window.convertPoint(toScreen:event.locationInWindow)
+        switch gestures.contextDown(button:button, at:point, time:event.timestamp, interval:interval) {
+        case .menu: showContextMenu(button:button,at:point,deadline:event.timestamp + interval)
         case .doubleClick: performGesture(.rightDoubleClick)
         case .handled: break
         }
     }
-    private func showContextMenu(button:Int, deadline:TimeInterval) {
+    private func showContextMenu(button:Int, at cursor:CGPoint, deadline:TimeInterval) {
+        let source = CGEventSourceStateID.combinedSessionState
+        var secondRightDown = button == 1 ? CGEventSource.counterForEventType(source, eventType:.rightMouseDown) &+ 1 : nil
         let menu = makeMenu(); menu.update()
-        let cursor = NSEvent.mouseLocation
         let target = NSScreen.screens.first(where:{$0.frame.contains(cursor)}) ?? screen
         let frame = MenuPlacement.frame(size:menu.size,cursor:cursor,screen:target.visibleFrame,pet:visiblePetFrame)
         // NSMenu 的嵌套事件循环不会经过本地事件监视器。
         // 只在本次双击识别时间内读取按键状态，不延迟菜单显示，不申请全局输入权限。
         var doubleClicked = false
         func captureSecondPress() {
+            guard !doubleClicked else {return}
             let pressed = NSEvent.pressedMouseButtons & (1 << button) != 0
+            let time = now
+            var secondDown: TimeInterval?
+            if let expected = secondRightDown, CGEventSource.counterForEventType(source, eventType:.rightMouseDown) == expected {
+                secondRightDown = nil
+                secondDown = time - CGEventSource.secondsSinceLastEventType(source, eventType:.rightMouseDown)
+            }
             if gestures.sampleMenuButton(button, pressed:pressed, control:NSEvent.modifierFlags.contains(.control),
-                                         at:NSEvent.mouseLocation, time:now) {
+                                         at:NSEvent.mouseLocation, time:time, secondDownTime:secondDown) {
                 doubleClicked = true
                 menu.cancelTrackingWithoutAnimation()
             }
         }
         let tracking = Timer(timeInterval:1/120,repeats:true) { timer in
-            if ProcessInfo.processInfo.systemUptime > deadline {timer.invalidate(); return}
             captureSecondPress()
+            if doubleClicked || ProcessInfo.processInfo.systemUptime > deadline {timer.invalidate()}
         }
-        RunLoop.main.add(tracking,forMode:.eventTracking)
+        RunLoop.main.add(tracking,forMode:.common)
         defer {tracking.invalidate()}
         menu.popUp(positioning:nil,at:NSPoint(x:frame.minX,y:frame.maxY),in:nil)
         // 原生菜单可能先消费第二次按下并退出；返回时也处理该按下。

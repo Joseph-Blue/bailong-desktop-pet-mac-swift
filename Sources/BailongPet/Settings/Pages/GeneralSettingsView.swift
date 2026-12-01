@@ -68,9 +68,8 @@ struct GeneralSettingsView: View {
             SettingsField(title: ProjectSendChannel.settingTitle, detail: preferences.projectChannelHint) {
                 HStack {
                     HoverHelpIcon(label: ProjectSendChannel.settingTitle, message: ProjectSendChannel.help).frame(width: 16, height: 16)
-                    Picker(ProjectSendChannel.settingTitle, selection: preferences.choiceBinding(ProjectSendChannel.key)) {
-                        ForEach(ProjectSendChannel.allCases, id: \.self) { Text($0.title).tag($0.rawValue) }
-                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                    AccentSegments(ProjectSendChannel.settingTitle, options:ProjectSendChannel.allCases.map { ($0.rawValue, $0.title) },
+                                   selection:preferences.choiceBinding(ProjectSendChannel.key)).fixedSize()
                 }
             }
         } header: { Label(ProjectSendChannel.group, systemImage: "bubble.left.and.bubble.right").id(ProjectSendChannel.group) }
@@ -82,6 +81,6 @@ struct GeneralSettingsView: View {
     }
     private func toggle(_ titleKey: String, _ key: String) -> some View {
         let title = settingsText(titleKey)
-        return SettingsField(title: title) { Toggle(title, isOn: preferences.toggleBinding(key)).labelsHidden().toggleStyle(.switch) }
+        return SettingsField(title: title) { AccentSwitchControl(title, isOn: preferences.toggleBinding(key)) }
     }
 }

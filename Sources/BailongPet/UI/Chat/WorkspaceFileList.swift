@@ -98,9 +98,11 @@ final class WorkspaceFileRow:NSView {
             if let change { Text(change).font(.system(size: 11)).foregroundStyle(Color(nsColor: color)).fixedSize() }
             if let countWidths {
                 if let lines {
-                    Text(AttributedString(FileEditRendering.count(lines.added,added:true,font:Self.countFont)))
+                    Text(verbatim: "+\(lines.added)").font(Font(Self.countFont))
+                        .foregroundStyle(Color(nsColor: StatusTextColor.green)).fixedSize()
                         .frame(width: countWidths.added,alignment: .trailing)
-                    Text(AttributedString(FileEditRendering.count(lines.removed,added:false,font:Self.countFont)))
+                    Text(verbatim: "-\(lines.removed)").font(Font(Self.countFont))
+                        .foregroundStyle(Color(nsColor: StatusTextColor.red)).fixedSize()
                         .frame(width: countWidths.removed,alignment: .trailing)
                 } else {
                     Text(L10n.text(.workspace,"workspaceFileList.count")).font(.system(size:12,design:.monospaced))

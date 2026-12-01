@@ -116,12 +116,13 @@ private final class BubbleTaskRow {
     private let jump = NSImageView()
     private var metadata:WorkspaceStatusView?
     private var hasGit = false
+    private var renderedMetadataHeight: CGFloat = 0
     var onMetadataResize:() -> Void = {}
     private var titleHeight:CGFloat {20*scale}
     private var activityHeight:CGFloat {task.activityLine == nil ? 0 : 16*scale}
     private var metadataLineHeight:CGFloat {WorkspaceStatusView.compactButtonHeight*scale}
     private var metadataHeight:CGFloat {
-        PetPreferences.shared.bool("taskInfoBarEnabled") && (hasGit || !task.fileEdits.isEmpty) ? metadataLineHeight : 0
+        PetPreferences.shared.bool("taskInfoBarEnabled") && (hasGit || !task.fileEdits.isEmpty) ? (metadata?.fittingSize.height ?? metadataLineHeight) : 0
     }
     var hasPresentedDetails:Bool {metadata?.hasPresentedDetails == true}
     private var titleEffectStart = ProcessInfo.processInfo.systemUptime
@@ -176,9 +177,8 @@ private final class BubbleTaskRow {
             bar.configure(compact:true,fontSize:11*scale)
             bar.onStatusChange = { [weak self,weak bar] in
                 guard let self,let bar,self.metadata === bar,let present = bar.knownGitPresence else {return}
-                let previous = self.metadataHeight
                 self.hasGit = present
-                if previous != self.metadataHeight {self.needsRowLayout = true; self.onMetadataResize()}
+                if self.renderedMetadataHeight != self.metadataHeight {self.needsRowLayout = true; self.onMetadataResize()}
             }
             metadata = bar; updateWorkspace(); onMetadataResize()
         } else {
@@ -191,6 +191,7 @@ private final class BubbleTaskRow {
     func presentation(width: CGFloat) -> some View {
         let inset = 22 * scale
         metadata?.fitOverview(to: max(1,width-inset))
+        renderedMetadataHeight = metadataHeight
         return VStack(alignment: .leading, spacing: 0) {
             Button { [weak self] in CodexConnection.openConversation(self?.task.threadID) } label: {
                 VStack(alignment: .leading, spacing: 0) {
@@ -216,7 +217,7 @@ private final class BubbleTaskRow {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(marker.accessibilityLabel() ?? name.stringValue)
             if let metadata, metadataHeight > 0 {
-                FlexibleNativeControl(view: metadata).frame(height: metadataHeight).padding(.leading, inset)
+                FlexibleNativeControl(view: metadata).id(ObjectIdentifier(metadata)).frame(height: renderedMetadataHeight).padding(.leading, inset)
             }
         }.background(FlexibleNativeControl(view: marker).allowsHitTesting(false))
     }

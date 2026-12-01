@@ -110,11 +110,12 @@ struct PetGestureState {
     }
 
     // NSMenu 跟踪期间第二次按下可先被菜单消费，也可稍后作为 NSEvent 送回桌宠。
-    mutating func sampleMenuButton(_ button:Int, pressed:Bool, control:Bool, at point:CGPoint, time:TimeInterval) -> Bool {
+    mutating func sampleMenuButton(_ button:Int, pressed:Bool, control:Bool, at point:CGPoint, time:TimeInterval, secondDownTime:TimeInterval? = nil) -> Bool {
         guard let first = contextPress, first.button == button else {return false}
         contextPress?.wasPressed = pressed
-        guard pressed, !first.wasPressed, button != 0 || control,
-              first.matches(button:button, point:point, at:time) else {return false}
+        // 菜单绘制期间若第二次按下和松开都已发生，使用原生按下时间判定。
+        guard (secondDownTime != nil || (pressed && !first.wasPressed)), button != 0 || control,
+              first.matches(button:button, point:point, at:secondDownTime ?? time) else {return false}
         contextPress = nil
         consumedContextPress = (button,time)
         return true

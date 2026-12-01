@@ -339,7 +339,7 @@
 "messages.bubbleCardLimit.title" = "气泡卡片保留数量";
 "messages.bubbleCardLimit.suffix" = "条";
 "messages.showTaskOverview.title" = "互动气泡显示任务概览";
-"messages.showTaskOverview.detail" = "鼠标操作设为“显示任务进度、播放随机动画”时，台词下方显示任务列表。点击任务可在 Codex 中打开。";
+"messages.showTaskOverview.detail" = "鼠标操作设为“随机互动与任务概览”时，台词下方显示任务列表。点击任务可在 Codex 中打开。";
 "messages.recentTaskCount.title" = "近期结束任务数量";
 "messages.recentTaskCount.detail" = "每个会话只显示最近一次任务。";
 "messages.group.keywords.8" = "气泡 自动关闭 手动关闭 秒 时长 悬停 预览 任务进展 ChatGPT 订阅 额度 重置 倒计时";
@@ -608,7 +608,7 @@
 "petGestureSetting.actions.3" = "查看额度";
 "petGestureSetting.actions.4" = "查看历史消息";
 "petGestureSetting.text" = "显示或隐藏工作区状态条";
-"petGestureSetting.text.2" = "显示任务进度、播放随机动画";
+"petGestureSetting.text.2" = "随机互动与任务概览";
 "petGestureSetting.text.3" = "播放随机动画";
 "petGestureSetting.clickKeywords" = "点击 点按 单句台词 Control ⌃ ^ 右键";
 "petGestureSetting.singleClickAction.title" = "单击桌宠";

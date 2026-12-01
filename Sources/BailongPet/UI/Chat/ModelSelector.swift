@@ -122,14 +122,14 @@ struct ModelChoicesView: View {
             let options = settings.supportedEfforts
             if options.count > 1 {
                 let current = options.firstIndex { $0.reasoningEffort == settings.currentEffort } ?? 0
-                Slider(value:Binding(get:{ effortDraft ?? Double(current) },set:{ effortDraft = $0 }),in:0...Double(options.count-1),step:1,
-                    onEditingChanged:{ editing in
+                AccentSlider(text("loadView.text"), value:Binding(get:{ effortDraft ?? Double(current) },set:{ effortDraft = $0 }),
+                    range:0...Double(options.count-1),step:1,ticks:options.count,snapsToTicks:true,editingChanged:{ editing in
                         if !editing,let effortDraft {
                             let index = Int(effortDraft.rounded())
                             if options.indices.contains(index) { settings.chooseEffort(options[index].reasoningEffort) }
                             self.effortDraft = nil
                         }
-                    }).accessibilityLabel(text("loadView.text")).disabled(settings.loading)
+                    }).disabled(settings.loading)
                 HStack(spacing:2) {
                     ForEach(Array(options.enumerated()),id:\.element.reasoningEffort) { index,option in
                         if index > 0 { Spacer(minLength:2) }

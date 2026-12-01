@@ -67,7 +67,7 @@ struct IdentitySettingsView: View {
                     if key == "identity.workingLineEditTarget.text" {
                         let title = settingsText("identity.randomWorkingLines.title")
                         SettingsField(title: title, detail: settingsText("identity.randomWorkingLines.detail")) {
-                            Toggle(title,isOn:preferences.toggleBinding("randomWorkingLines")).labelsHidden().toggleStyle(.switch)
+                            AccentSwitchControl(title,isOn:preferences.toggleBinding("randomWorkingLines"))
                         }
                     }
                     ForEach(rows, id: \.id) { item in

@@ -240,7 +240,7 @@ enum MessageSettingsPage {
                         if topic != nil, let adjustment, row.quickRequires.allSatisfy(preferences.bool) {
                             ValueEditor(value:adjustment,row:row.title,group:group,preferences:preferences)
                         }
-                        Toggle(row.title,isOn:preferences.toggleBinding(key)).labelsHidden().toggleStyle(.switch)
+                        AccentSwitchControl(row.title,isOn:preferences.toggleBinding(key))
                             .disabled(key == "recordHistory" && recoveryReason != nil)
                     }
                 }
@@ -266,9 +266,7 @@ enum MessageSettingsPage {
                 SettingsField(title:row.title) { MessageTimePicker(title:row.title,minutes:preferences.numberBinding(key)) }
             case .gitStatusStyle:
                 SettingsField(title:row.title) {
-                    Picker(row.title,selection:preferences.choiceBinding(GitStatusStyle.key)) {
-                        ForEach(GitStatusStyle.options,id:\.0) { Text($0.1).tag($0.0) }
-                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                    AccentSegments(row.title, options:GitStatusStyle.options, selection:preferences.choiceBinding(GitStatusStyle.key)).fixedSize()
                 }
                 let terms = preferences.gitTerminology
                 let legend = GitStatusText.settingsLegend(preferences.gitStatusStyle, terms:terms)

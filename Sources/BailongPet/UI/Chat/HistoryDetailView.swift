@@ -62,7 +62,7 @@ struct HistoryDetailView: View {
                         arrow("chevron.down","chatWindow.text.3",enabled:current.canNavigate) { match(1) }
                     }
                 }
-                NativeControl(view:workspace).fixedSize(horizontal:false,vertical:true)
+                FlexibleNativeControl(view:workspace).fixedSize(horizontal:false,vertical:true)
                 if let current = state.page {
                     HStack(spacing:4) {
                         Text(current.text).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -90,9 +90,8 @@ struct HistoryDetailView: View {
                     Spacer(minLength:4)
                     if let title = state.actions.stopTitle { Button(title,action:stop).disabled(!state.actions.stopEnabled) }
                     if state.actions.check { Button(L10n.text(.conversation,"chatWindow.button.3"),action:check) }
-                    Button(action:send) {
-                        Label(L10n.text(.conversation,"chatViewLayout.configureSendButton.text"),systemImage:"arrow.up")
-                    }.buttonStyle(.borderedProminent).disabled(!state.canSend).help(state.shortcut)
+                    ChatSendButton(enabled:state.canSend, shortcut:state.shortcut,
+                                   font:model.font ?? .systemFont(ofSize:13), send:send).fixedSize()
                 }
             }.padding(.horizontal,20).padding(.vertical,16)
         }.modifier(PetAccentTint())

@@ -454,7 +454,7 @@ final class Bubble {
             if taskStartedAt != nil {
                 HStack(spacing: 3 * scale) {
                     slot(elapsedIcon).frame(width: 13 * scale, height: 13 * scale)
-                    slot(elapsedLabel).frame(width: elapsedLabel.fittingSize.width)
+                    slot(elapsedLabel).frame(width: elapsedLabel.fittingSize.width, height: elapsedLabel.intrinsicContentSize.height)
                 }.frame(width: elapsedLayoutWidth, height: firstHeadingLineHeight).padding(.leading, 10 * scale)
             }
             if closeButtonOnRight { closeSlot }
@@ -491,7 +491,7 @@ final class Bubble {
             HStack(spacing: 8 * scale) {
                 if !previousCard.isHidden {
                     slot(previousCard).frame(width: buttonHeight)
-                    slot(cardCount)
+                    slot(cardCount).frame(height: cardCount.intrinsicContentSize.height)
                     slot(nextCard).frame(width: buttonHeight)
                 }
             }.frame(maxWidth: .infinity)

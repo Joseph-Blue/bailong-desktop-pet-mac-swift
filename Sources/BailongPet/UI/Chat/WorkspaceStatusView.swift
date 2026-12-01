@@ -24,31 +24,54 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     private var snapshot:GitWorkspaceStatus? {repository?.status}
     private var failure:String? {monitor?.failure ?? repository?.failure}
     private var overviewWidth:CGFloat?
-    private var fullChanges = NSAttributedString(string:"")
+    private var wrapsChanges: Bool {
+        guard let width = overviewWidth, !git.isHidden, !changes.isHidden else { return false }
+        return ceil(git.intrinsicContentSize.width) + spacing + ceil(changes.intrinsicContentSize.width) > width
+    }
     private var compact = false
-    private let host = NSHostingView(rootView: AnyView(EmptyView()))
-    var spacing: CGFloat = 10 { didSet { if spacing != oldValue { renderBar() } } }
+    var spacing: CGFloat = 10 { didSet { if spacing != oldValue { invalidateBarLayout() } } }
     private var barHeight: CGFloat { compact ? Self.compactButtonHeight * (git.font?.pointSize ?? 11)/11 : 24 }
     override var intrinsicContentSize: NSSize {
         let widths = [directory, git, changes].filter { !$0.isHidden }.map { button in
-            min(button.intrinsicContentSize.width, button === git ? 280 : .greatestFiniteMagnitude)
+            ceil(button.intrinsicContentSize.width)
         }
+        if wrapsChanges { return NSSize(width: widths.max() ?? 0, height: 2 * barHeight) }
         return NSSize(width: widths.reduce(0,+) + CGFloat(max(0,widths.count - 1))*spacing, height: barHeight)
     }
     override var fittingSize: NSSize { intrinsicContentSize }
-    private func renderBar() {
-        let directory = self.directory, git = self.git, changes = self.changes
-        host.rootView = AnyView(HStack(spacing: spacing) {
-            if !directory.isHidden {
-                NativeControl(view: directory).frame(minWidth: 40, idealWidth: directory.intrinsicContentSize.width)
-            }
-            if !git.isHidden {
-                NativeControl(view: git).frame(idealWidth: min(280,git.intrinsicContentSize.width), maxWidth: 280)
-            }
-            Spacer(minLength: 0)
-            if !changes.isHidden { NativeControl(view: changes).fixedSize(horizontal: true, vertical: false) }
-        }.frame(height: barHeight))
+    private func invalidateBarLayout() {
         invalidateIntrinsicContentSize()
+        needsLayout = true
+    }
+    override func layout() {
+        super.layout()
+        if wrapsChanges {
+            git.frame = NSRect(x:0, y:barHeight, width:min(bounds.width,ceil(git.intrinsicContentSize.width)), height:barHeight)
+            changes.frame = NSRect(x:0, y:0, width:min(bounds.width,ceil(changes.intrinsicContentSize.width)), height:barHeight)
+            return
+        }
+        let visible = [directory, git, changes].filter { !$0.isHidden }
+        let gaps = CGFloat(max(0, visible.count - 1)) * spacing
+        var available = max(0, bounds.width - gaps)
+        func allocate(_ button: NSButton) -> CGFloat {
+            guard !button.isHidden else { return 0 }
+            let width = min(ceil(button.intrinsicContentSize.width), available)
+            available -= width
+            return width
+        }
+        // 右侧文件统计和 Git 状态优先，长目录名使用余下的行宽。
+        let changeWidth = allocate(changes)
+        let directoryMinimum = directory.isHidden ? 0 : min(available / 3, 60, directory.intrinsicContentSize.width)
+        available -= directoryMinimum
+        let gitWidth = allocate(git)
+        available += directoryMinimum
+        let directoryWidth = allocate(directory)
+        func place(_ button: NSButton, x: CGFloat, width: CGFloat) {
+            button.frame = NSRect(x: x, y: bounds.midY - barHeight / 2, width: width, height: barHeight)
+        }
+        place(directory, x: bounds.minX, width: directoryWidth)
+        place(git, x: bounds.minX + (directory.isHidden ? 0 : directoryWidth + spacing), width: gitWidth)
+        place(changes, x: bounds.maxX - changeWidth, width: changeWidth)
     }
     private var active = false, windowObserver:NSObjectProtocol?
     var onContentChange:() -> Void = {}
@@ -66,7 +89,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         directory.usesMonochromeLink = monochromeDirectory
         directory.font = .systemFont(ofSize:fontSize)
         updateDirectory()
-        defer { renderBar() }
+        defer { invalidateBarLayout() }
         for button in [git,changes] {button.horizontalPadding = compact ? 2 : 6}
         let font = NSFont.monospacedSystemFont(ofSize:fontSize,weight:.semibold)
         for button in [git,changes] where button.font != font {
@@ -92,7 +115,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     var hasPresentedDetails:Bool {popover.isShown || git.isHighlighted || changes.isHighlighted || directory.isHighlighted}
     override init(frame:NSRect) {
         super.init(frame:frame)
-        host.sizingOptions = []; host.frame = bounds; host.autoresizingMask = [.width,.height]; addSubview(host)
+        [directory, git, changes].forEach { addSubview($0) }
         directory.font = .systemFont(ofSize:11); directory.onOpen = { [weak self] in self?.onOpen($0) }
         directory.setContentHuggingPriority(.defaultLow,for:.horizontal)
         directory.setContentCompressionResistancePriority(.init(249),for:.horizontal)
@@ -105,7 +128,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         git.imagePosition = .imageLeading; git.imageScaling = .scaleProportionallyDown
         git.alignment = .left
         git.target = self; git.action = #selector(openDetails); git.setAccessibilityLabel(L10n.text(.workspace,"status.text"))
-        (git.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingMiddle
+        (git.cell as? NSButtonCell)?.lineBreakMode = .byTruncatingHead
         git.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
         changes.image = NSImage(systemSymbolName:"doc.on.doc",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:11,weight:.semibold))
         changes.imagePosition = .imageLeading; changes.imageScaling = .scaleProportionallyDown
@@ -113,7 +136,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         changes.setContentCompressionResistancePriority(.required,for:.horizontal)
         changes.setAccessibilityLabel(L10n.text(.workspace,"status.text.2"))
         git.isHidden = true; changes.isHidden = true; popover.delegate = self
-        renderBar()
+        invalidateBarLayout()
     }
     required init?(coder:NSCoder) {fatalError()}
     override func viewDidMoveToWindow() {
@@ -139,7 +162,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         if popover.isShown {
             if !showsChanges {presentPopoverContent()}
         } else {
-            presentStatus(); fitButtons(); onStatusChange()
+            presentStatus(); invalidateBarLayout(); onStatusChange()
         }
     }
     func update(conversation:Conversation?,executing:Bool,visible:Bool,turnKey:String? = nil,turnStart:Date? = nil) {
@@ -182,7 +205,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     }
     private func notifyLayoutChange() {if !popover.isShown {onStatusChange()}}
     func deactivate() {
-        active = false; detachMonitor(); fileEdits = []; git.isHidden = true; changes.isHidden = true; popover.close(); closeDiff(); renderBar()
+        active = false; detachMonitor(); fileEdits = []; git.isHidden = true; changes.isHidden = true; popover.close(); closeDiff(); invalidateBarLayout()
     }
     private func closeDiff() {WorkspaceDiffPopover.close(anchoredTo:git); WorkspaceDiffPopover.close(anchoredTo:changes)}
     private func detachMonitor() {monitor?.detach(self); monitor = nil; git.hoverHelp = nil}
@@ -206,35 +229,15 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
             if known.count < edits.count {text.append(NSAttributedString(string:L10n.text(.workspace,"status.updateChanges.text"),attributes:[.foregroundColor:StatusTextColor.secondary]))}
         }
         text.addAttribute(.font,value:changes.font!,range:NSRange(location:0,length:text.length))
-        fullChanges = text
-        fitButtons()
+        if changes.attributedTitle != text { changes.attributedTitle = text }
+        invalidateBarLayout()
         let description = L10n.format(.workspace,"status.description",String(describing:edits.count))+(known.isEmpty ? "" : L10n.format(.workspace,"status.description.2",String(describing:added),String(describing:removed)))+(known.count < edits.count ? L10n.format(.workspace,"status.description.3",String(describing:edits.count-known.count)) : "")
         changes.setAccessibilityValue(description)
     }
     func fitOverview(to width:CGFloat) {
         guard overviewWidth != width else {return}
         overviewWidth = width
-        fitButtons()
-    }
-    private func fitButtons() {
-        defer { renderBar() }
-        if changes.attributedTitle != fullChanges {changes.attributedTitle = fullChanges}
-        guard let width = overviewWidth else {return}
-        git.imagePosition = .imageLeading; changes.imagePosition = .imageLeading
-        let fontSize = git.font?.pointSize ?? 11
-        let gitMinimum = git.isHidden ? 0 : fontSize*4
-        let gap = git.isHidden || changes.isHidden ? spacing : 2*spacing
-        if !changes.isHidden && changes.intrinsicContentSize.width + gitMinimum + gap > width {
-            let count = String(fileEdits.count)
-            changes.attributedTitle = fullChanges.attributedSubstring(from:NSRange(location:0,length:count.utf16.count))
-        }
-        let fileWidth = changes.isHidden ? 0 : changes.intrinsicContentSize.width
-        if width-fileWidth-gap < gitMinimum {
-            git.imagePosition = .imageOnly
-            if !changes.isHidden && fileWidth+gap+(git.isHidden ? 0 : git.intrinsicContentSize.width) > width {
-                changes.imagePosition = .imageOnly
-            }
-        }
+        invalidateBarLayout()
     }
     func refreshGit() {monitor?.refresh()}
     private func gitDidChange(changed:Bool,meaningful:Bool) {
@@ -248,9 +251,11 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
                 if changed {presentPopoverContent()}
             }
         } else if changed {
-            presentStatus(); updateDirectory(); onStatusChange()
+            presentStatus(); updateDirectory()
         }
-        if !popover.isShown && (changed || !monitor.hasBaseline) {fitButtons()}
+        if !popover.isShown && (changed || !monitor.hasBaseline) {
+            invalidateBarLayout(); onStatusChange()
+        }
         if meaningful {onContentChange()}
     }
     private func presentStatus() {
