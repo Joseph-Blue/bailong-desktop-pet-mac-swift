@@ -18,7 +18,7 @@ final class HistoryWindow: NSWindow {
         return super.performKeyEquivalent(with:event)
     }
 }
-final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation {
+final class ChatInterface: NSObject, NSWindowDelegate {
     private let composerView:ChatComposer
     var composer:ComposerPanel {composerView.composer}
     var composerEditor:MessageEditor {composerView.composerEditor}
@@ -28,7 +28,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     func moveComposer(to origin:NSPoint,screenFrame:CGRect? = nil) {composerView.move(to:origin,screenFrame:screenFrame)}
     let history = HistoryWindow(contentRect:NSRect(x:0,y:0,width:1100,height:850),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
     let historyEditor = MessageEditor(), transcript = MessageTextView()
-    private let historySplit = NSSplitViewController()
     private let detailState = HistoryDetailState()
     private let sidebarState = HistorySidebarState()
     private let workspaceStatus = WorkspaceStatusView()
@@ -41,7 +40,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     var conversations: [Conversation] {order.conversations}
     private(set) var visibleConversations: [Conversation] = []
     let searchField = NSSearchField()
-    private var searchItem: NSSearchToolbarItem?
     private var snippets = [String:String]()
     private var findMatches = [NSRange](), matchIndex = 0
     private var searching: Bool {!searchField.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
@@ -108,26 +106,20 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         composerView.onRetrySettings = { [weak self] in self?.onRetrySettings(.composer) }
         composerView.onHide = { [weak self] in self?.onHide() }
         history.styleMask.insert(.fullSizeContentView)
-        let right = NSView()
-        let navigation = NSHostingController(rootView: HistorySidebar(
+        let sidebar = HistorySidebar(
             state: sidebarState,
             select: { [weak self] in self?.onSelect($0) },
             revealMatch: { [weak self] in self?.revealSearchResult() },
             rename: { [weak self] in self?.renameConversation($0) },
             sync: { [weak self] in self?.onSyncTitle($0) },
             delete: { [weak self] in self?.confirmDeleteConversation($0) }
-        ))
-        let destination = NSViewController(); destination.view = right
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController:navigation)
-        sidebarItem.minimumThickness = 180; sidebarItem.maximumThickness = 340; sidebarItem.canCollapse = true; sidebarItem.allowsFullHeightLayout = true
-        let historyDetailItem = NSSplitViewItem(viewController:destination); historyDetailItem.minimumThickness = 520
-        historySplit.addSplitViewItem(sidebarItem); historySplit.addSplitViewItem(historyDetailItem); historySplit.splitView.dividerStyle = .thin
-        history.contentViewController = historySplit
-        let toolbar = NSToolbar(identifier:L10n.text(.conversation,"chatWindow.toolbar")); toolbar.delegate = self; toolbar.displayMode = .iconOnly
-        history.toolbar = toolbar; history.toolbarStyle = .unified
+        )
+        searchField.placeholderString = L10n.text(.conversation,"chatWindow.toolbar.text")
+        searchField.setAccessibilityLabel(L10n.text(.conversation,"chatWindow.toolbar.text.2"))
+        searchField.sendsSearchStringImmediately = true; searchField.target = self; searchField.action = #selector(searchHistory)
+        history.toolbarStyle = .unified
         history.focusSearch = { [weak self] in self?.focusHistorySearch() }
         history.nextMatch = { [weak self] backwards in self?.navigateMatch(backwards ? -1 : 1) }
-        historySplit.splitView.setPosition(240,ofDividerAt:0)
         transcript.isEditable = false; transcript.isSelectable = true
         transcript.selectionBackground = .windowBackgroundColor
         transcript.onContentLayoutChange = { [weak self] in self?.updateSearchHighlights(reveal:false) }
@@ -143,19 +135,18 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         historyModel = ModelSelector(models)
         historyModel.onSummaryChange = { [weak self] in self?.updateHistoryModelWidth() }
         workspaceStatus.onOpen = { [weak self] in self?.onOpenWorkspace($0) }
-        let host = NSHostingView(rootView: HistoryDetailView(state:detailState, transcript:reading, editor:historyInput,
+        let detail = HistoryDetailView(state:detailState, transcript:reading, editor:historyInput,
             workspace:workspaceStatus, model:historyModel, inherited:inheritedSettings,
             match:{ [weak self] in self?.navigateMatch($0) }, page:{ [weak self] in self?.moveHistoryPage($0) },
             retry:{ [weak self] in self?.onRetrySettings(.history) }, stop:{ [weak self] in self?.stopTarget(.history) },
             check:{ [weak self] in self?.checkTarget(.history) }, send:{ [weak self] nextTurnAfter in
                 guard let self else {return}
                 self.submit(self.historyEditor,nextTurnAfter:nextTurnAfter)
-            }))
-        right.addSubview(host)
-        host.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([host.topAnchor.constraint(equalTo:right.safeAreaLayoutGuide.topAnchor),
-            host.leadingAnchor.constraint(equalTo:right.leadingAnchor),host.trailingAnchor.constraint(equalTo:right.trailingAnchor),
-            host.bottomAnchor.constraint(equalTo:right.bottomAnchor)])
+            })
+        history.contentViewController = NSHostingController(rootView:HistoryWindowContent(sidebar:sidebar,detail:detail,state:sidebarState,
+            search:searchField,newChat:{ [weak self] in self?.newChat() },chooseFolder:{ [weak self] in self?.chooseFolder() },
+            openCodex:{ [weak self] in self?.goCodex() },reveal:{ [weak self] in self?.revealFolder() },
+            delete:{ [weak self] in self?.deleteSelectedConversation() }))
         historyEditor.onTextChange = { [weak self] in self?.resizeHistoryInput() }
         historyEditor.send = { [weak self] in
             guard let self else {return}
@@ -202,37 +193,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     func prepareComposer() {composerView.prepareLayout()}
     func showComposer() {composerView.showComposer()}
     func hideComposer() {composerView.hideComposer()}
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.init("history-sidebar"),.init("history-divider"),.init("new"),.init("folder"),.space,.init("codex"),.init("reveal"),.space,.init("delete"),.flexibleSpace,.init("search")] }
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {toolbarAllowedItemIdentifiers(toolbar)}
-    func toolbar(_ toolbar: NSToolbar,itemForItemIdentifier id: NSToolbarItem.Identifier,willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
-        if id.rawValue == "search" {
-            let item = NSSearchToolbarItem(itemIdentifier:id)
-            searchField.placeholderString = L10n.text(.conversation,"chatWindow.toolbar.text"); searchField.setAccessibilityLabel(L10n.text(.conversation,"chatWindow.toolbar.text.2"))
-            searchField.sendsSearchStringImmediately = true; searchField.target = self; searchField.action = #selector(searchHistory)
-            item.searchField = searchField; item.label = L10n.text(.conversation,"chatWindow.toolbar.text"); item.preferredWidthForSearchField = 220
-            searchItem = item
-            return item
-        }
-        if id.rawValue == "history-divider" {return NSTrackingSeparatorToolbarItem(identifier:id,splitView:historySplit.splitView,dividerIndex:0)}
-        let item = NSToolbarItem(itemIdentifier:id); item.target = self; item.isBordered = true
-        switch id.rawValue {
-        case "history-sidebar":
-            item.label = L10n.text(.conversation,"chatWindow.toolbar.label"); item.image = NSImage(systemSymbolName:"sidebar.left",accessibilityDescription:item.label)
-            item.target = historySplit; item.action = #selector(NSSplitViewController.toggleSidebar(_:))
-        case "new": item.label = L10n.text(.conversation,"chatWindow.toolbar.label.2"); item.image = NSImage(systemSymbolName:"square.and.pencil",accessibilityDescription:item.label); item.action = #selector(newChat)
-        case "folder": item.label = L10n.text(.conversation,"chatWindow.toolbar.label.3"); item.image = NSImage(systemSymbolName:"folder",accessibilityDescription:item.label); item.action = #selector(chooseFolder)
-        case "codex": item.label = ChatInputState.jumpToCodexTitle; item.image = AppIcons.openAI; item.action = #selector(goCodex)
-        case "delete": item.label = L10n.text(.conversation,"chatWindow.toolbar.label.4"); item.image = NSImage(systemSymbolName:"trash",accessibilityDescription:item.label); item.action = #selector(deleteSelectedConversation)
-        case "reveal": item.label = L10n.text(.conversation,"chatWindow.toolbar.label.5"); item.image = AppIcons.finder; item.action = #selector(revealFolder)
-        default: return nil
-        }
-        item.paletteLabel = item.label; item.installHoverHelp()
-        return item
-    }
-    func validateToolbarItem(_ item:NSToolbarItem) -> Bool {
-        if item.itemIdentifier.rawValue == "delete" {return inputStates[.history]?.readOnly != true && conversations.contains(where:{$0.key == selected})}
-        return true
-    }
     @objc private func deleteSelectedConversation() {
         guard let selected,inputStates[.history]?.readOnly != true else {return}
         confirmDeleteConversation(selected)
@@ -243,7 +203,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         if detailState.inputHeight != height { detailState.inputHeight = height }
     }
     private func updateHistoryModelWidth() {
-        let model: ModelSummaryButton = detailState.actions.external ? inheritedSettings : historyModel
+        let model: ModelSummary = detailState.actions.external ? inheritedSettings : historyModel
         let width = model.layoutWidth
         if width != detailState.modelWidth { detailState.modelWidth = width }
     }
@@ -252,7 +212,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     }
     @objc private func goCodex() {onGoCodex()}
     func focusHistorySearch() {
-        searchItem?.beginSearchInteraction()
         history.makeFirstResponder(searchField); searchField.selectText(nil)
     }
     @objc private func searchHistory() {
@@ -322,27 +281,24 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     }
     private func renameConversation(_ key: String) {
         guard let conversation = conversations.first(where: { $0.key == key }) else { return }
-        let alert = NSAlert(); alert.messageText = L10n.text(.conversation,"chatWindow.renameConversation.messageText")
-        alert.informativeText = L10n.text(.conversation,"chatWindow.renameConversation.informativeText")
-        let field = NSTextField(string:conversation.title)
-        field.frame = NSRect(x:0,y:0,width:340,height:24); field.usesSingleLineMode = true
-        alert.accessoryView = field; alert.addButton(withTitle:L10n.text(.conversation,"chatWindow.renameConversation.button")); alert.addButton(withTitle:L10n.text(.conversation,"chatWindow.renameConversation.button.2"))
-        alert.applyAccent()
-        alert.beginSheetModal(for:history) { [weak self] response in
-            guard response == .alertFirstButtonReturn else {return}
-            let title = field.stringValue.split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
-            if !title.isEmpty {self?.onRename(key,title)}
+        let dialog = PetDialog(L10n.text(.conversation,"chatWindow.renameConversation.messageText"),
+            message: L10n.text(.conversation,"chatWindow.renameConversation.informativeText"),
+            buttons: [L10n.text(.conversation,"chatWindow.renameConversation.button"), L10n.text(.conversation,"chatWindow.renameConversation.button.2")],
+            cancel: 1, entry: .text, value: conversation.title)
+        dialog.present(on: history) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            let title = dialog.value.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            if !title.isEmpty { self?.onRename(key, title) }
         }
-        alert.window.makeFirstResponder(field); field.selectText(nil)
     }
     private func confirmDeleteConversation(_ key:String) {
         guard inputStates[.history]?.readOnly != true,let conversation = conversations.first(where:{$0.key == key}) else {return}
-        let alert = NSAlert(); alert.alertStyle = .warning; alert.messageText = L10n.text(.conversation,"chatWindow.confirmDeleteConversation.messageText")
-        alert.informativeText = L10n.format(.conversation,"chatWindow.confirmDeleteConversation.informativeText",String(describing:conversation.title))
-        alert.addButton(withTitle:L10n.text(.conversation,"chatWindow.renameConversation.button.2")); alert.addButton(withTitle:L10n.text(.conversation,"chatWindow.confirmDeleteConversation.button")).hasDestructiveAction = true
-        alert.beginDangerousSheet(for:history) { [weak self] response in
-            if response == .alertSecondButtonReturn {self?.onDelete(key)}
-        }
+        PetDialog(L10n.text(.conversation,"chatWindow.confirmDeleteConversation.messageText"),
+            message: L10n.format(.conversation,"chatWindow.confirmDeleteConversation.informativeText",conversation.title),
+            buttons: [L10n.text(.conversation,"chatWindow.renameConversation.button.2"),L10n.text(.conversation,"chatWindow.confirmDeleteConversation.button")],
+            primary: nil, cancel: 0, destructive: 1).present(on: history) { [weak self] response in
+                if response == .alertSecondButtonReturn {self?.onDelete(key)}
+            }
     }
     func discardHistory(_ key:String) {
         // 渲染缓存按轮次键保存，会话删除必须清空整页，而不是拿会话键查轮次缓存。
@@ -393,7 +349,8 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         let help = selected.kind.title+L10n.format(.conversation,"chatWindow.refresh.text",String(describing:selected.turns.count))+selected.title
         if detailState.titleHelp != help { detailState.titleHelp = help }
         workspaceStatus.update(conversation:selected,executing:historyState.executing,visible:historyVisible)
-        if historyVisible {history.toolbar?.validateVisibleItems()}
+        let canDelete = conversations.contains { $0.key == self.selected }
+        if sidebarState.canDelete != canDelete { sidebarState.canDelete = canDelete }
         historyEditor.placeholder = selected.external ? L10n.text(.conversation,"chatWindow.refresh.text.2") : historyPlaceholder
         let messageFont = NSFont.systemFont(ofSize:PetPreferences.shared.number("messageFontSize"))
         historyModel.font = messageFont; inheritedSettings.font = messageFont

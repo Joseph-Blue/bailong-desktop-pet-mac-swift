@@ -77,8 +77,8 @@ struct HistoryDetailView: View {
             VStack(alignment:.trailing,spacing:8) {
                 NativeControl(view:editor).frame(height:state.inputHeight)
                 ChatControlRows(spacing: 12) {
-                    if state.actions.external { NativeControl(view:inherited).frame(width:state.modelWidth) }
-                    else { NativeControl(view:model).frame(width:state.modelWidth) }
+                    if state.actions.external { ModelSummaryControl(model:inherited).frame(width:state.modelWidth) }
+                    else { ModelSummaryControl(model:model,open:model.openChoices).frame(width:state.modelWidth) }
                     if state.actions.canRetry {
                         Button(L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle"),action:retry)
                             .disabled(!state.actions.retryEnabled)
@@ -87,7 +87,7 @@ struct HistoryDetailView: View {
                     if state.actions.check { Button(L10n.text(.conversation,"chatWindow.button.3"),action:check) }
                     let nextTurnAfter = state.actions.nextTurnAfter
                     ChatSendButton(title:ChatInputState.sendTitle(nextTurnAfter:nextTurnAfter),enabled:state.canSend,
-                                   shortcut:state.shortcut,font:model.font ?? .systemFont(ofSize:13),
+                                   shortcut:state.shortcut,font:model.font,
                                    send:{send(nextTurnAfter)}).fixedSize()
                 }
             }.padding(.horizontal,20).padding(.vertical,16)

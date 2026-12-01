@@ -17,14 +17,10 @@ enum RosettaNotice {
         }
         guard translated == 1 else {return true}
 
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = L10n.text(.diagnostics,"rosettaNotice.confirmLaunch.messageText")
-        alert.informativeText = L10n.text(.diagnostics,"rosettaNotice.confirmLaunch.informativeText")
-        alert.addButton(withTitle:L10n.text(.diagnostics,"rosettaNotice.confirmLaunch.button"))
-        alert.addButton(withTitle:L10n.text(.diagnostics,"rosettaNotice.confirmLaunch.button.2"))
-        alert.addButton(withTitle:L10n.text(.diagnostics,"rosettaNotice.confirmLaunch.button.3")).keyEquivalent = "\u{1b}"
-        alert.applyAccent()
+        let alert = PetDialog(L10n.text(.diagnostics,"rosettaNotice.confirmLaunch.messageText"),
+            message:L10n.text(.diagnostics,"rosettaNotice.confirmLaunch.informativeText"),
+            buttons:["rosettaNotice.confirmLaunch.button","rosettaNotice.confirmLaunch.button.2","rosettaNotice.confirmLaunch.button.3"].map { L10n.text(.diagnostics,$0) },
+            cancel:2,symbol:"exclamationmark.triangle")
         NSApp.activate(ignoringOtherApps:true)
         while true {
             switch alert.runModal() {

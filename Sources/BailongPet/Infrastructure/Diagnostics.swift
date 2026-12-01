@@ -21,7 +21,7 @@ struct PlaybackSchedulingStatistics {
 }
 
 // Only collects while the developer window is enabled. Frame changes are counted
-// when SpriteView updates layer contents; this is not screen presentation timing.
+// when SpriteView submits its frame to the canvas; this is not screen presentation timing.
 struct PlaybackStatistics {
     private(set) var total = 0
     private var intervalFrames = 0
@@ -315,42 +315,9 @@ final class DiagnosticsPanel: NSObject, NSWindowDelegate {
         value.map { String(format: "%.1f", $0) } ?? "—"
     }
     static func showCopiedInformation(_ text:String,for parent:NSWindow) {
-        let alert = NSAlert()
-        alert.messageText = L10n.text(.diagnostics,"diagnostics.showCopiedInformation.messageText")
-        let symbol = NSImage(systemSymbolName:"chart.xyaxis.line",accessibilityDescription:L10n.text(.diagnostics,"diagnostics.title"))
-        alert.icon = NSImage(size:NSSize(width:64,height:64),flipped:false) { rect in
-            AppAccent.color.setFill()
-            NSBezierPath(roundedRect:rect.insetBy(dx:2,dy:2),xRadius:14,yRadius:14).fill()
-            let configuration = NSImage.SymbolConfiguration(pointSize:36,weight:.semibold)
-                .applying(.init(paletteColors:[AppAccent.textOnFill]))
-            if let symbol = symbol?.withSymbolConfiguration(configuration) {
-                let size = symbol.size
-                symbol.draw(in:NSRect(x:rect.midX-size.width/2,y:rect.midY-size.height/2,width:size.width,height:size.height))
-            }
-            return true
-        }
-        let scroll = GutterScrollView(frame:NSRect(x:0,y:0,width:450,height:230))
-        let body = SelectableRichText(frame:.zero)
-        body.attributedStringValue = NSAttributedString(string:text,attributes:[
-            .font:NSFont.monospacedSystemFont(ofSize:12,weight:.regular),.foregroundColor:NSColor.labelColor
-        ])
-        body.setAccessibilityLabel(L10n.text(.diagnostics,"diagnostics.showCopiedInformation.text"))
-        scroll.hasVerticalScroller = true
-        scroll.documentView = body
-        let box = MessageTextBoxSurface(scroll:scroll)
-        alert.accessoryView = box
-        alert.addButton(withTitle:L10n.text(.diagnostics,"diagnostics.showCopiedInformation.button"))
-        alert.applyAccent()
-        box.layoutSubtreeIfNeeded()
-        let width = scroll.documentLayoutWidth
-        let viewport = NSSize(width:width,height:scroll.contentSize.height)
-        let documentHeight = max(viewport.height,body.height(for:width))
-        body.setSelectedRange(NSRange(location:0,length:0))
-        // AppKit 在 sheet 建立焦点时会居中正文的 frame。先用首屏范围接收焦点，
-        // 再同步展开已排好的文档，手动滚动和文字选择继续由系统处理。
-        body.frame = NSRect(origin:.zero,size:viewport)
-        alert.beginSheetModal(for:parent)
-        body.setFrameSize(NSSize(width:width,height:documentHeight))
+        PetDialog(L10n.text(.diagnostics,"diagnostics.showCopiedInformation.messageText"),
+            buttons:[L10n.text(.diagnostics,"diagnostics.showCopiedInformation.button")],
+            symbol:"chart.xyaxis.line",detail:text).present(on:parent)
     }
     private func copyInformation() -> String {
         guard let pet else { return window.title }

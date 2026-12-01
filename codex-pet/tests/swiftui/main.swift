@@ -14,11 +14,13 @@ func waitFor(_ message:String, _ condition:() -> Bool) {
     while !condition(), Date() < end {RunLoop.main.run(until:Date().addingTimeInterval(0.01))}
     precondition(condition(), message)
 }
-func controls(in window:NSWindow) -> [NSView] {
-    func descendants(_ view:NSView) -> [NSView] {[view] + view.subviews.flatMap(descendants)}
-    guard let content = window.contentView else {return []}
-    content.layoutSubtreeIfNeeded()
-    return descendants(content)
+func controls(in window:NSWindow) -> [NSAccessibilityProtocol] {
+    window.contentView?.layoutSubtreeIfNeeded()
+    func descendants(_ element:NSAccessibilityProtocol) -> [NSAccessibilityProtocol] {
+        let children = (element.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityProtocol }
+        return [element] + children.flatMap(descendants)
+    }
+    return descendants(window)
 }
 @discardableResult func hook(_ event:String,_ thread:String,_ turn:String,_ props:[String:Any] = [:]) throws -> String {
     let p = Process(), input = Pipe(), output = Pipe()
@@ -45,7 +47,7 @@ let windows: [(ChatEntry,NSWindow,MessageEditor)] = [(.composer,chat.ui.composer
 waitFor("项目模型应在两个输入栏显示") {
     chat.ui.prepareComposer()
     return windows.allSatisfy { _,window,_ in
-        controls(in:window).contains {($0 as? ChatReadOnlyModelField)?.title == ModelPresentation.name(model)}
+        controls(in:window).contains {($0.accessibilityValue() as? String) == ModelPresentation.name(model)}
     }
 }
 chat.ui.composerEditor.string = "从桌宠补一句"
@@ -81,15 +83,15 @@ chat.ui.onSubmit = { key,text,entry,after in
 }
 for (_,window,editor) in windows {
     editor.string = "验证排到下一轮"
-    var action: ActionButton?
+    var action: NSAccessibilityProtocol?
     waitFor("应提供已启用的排到下一轮按钮") {
         chat.ui.prepareComposer()
-        action = controls(in:window).compactMap {$0 as? ActionButton}.first {
-            $0.title == ChatInputState.sendTitle(nextTurnAfter:nextTurnAfter) && $0.isEnabled
+        action = controls(in:window).first {
+            $0.accessibilityRole() == .button && $0.accessibilityLabel() == ChatInputState.sendTitle(nextTurnAfter:nextTurnAfter) && $0.isAccessibilityEnabled()
         }
         return action != nil
     }
-    action?.invokeCallback()
+    precondition(action?.accessibilityPerformPress() == true)
 }
 precondition(queuedEntries == [.composer,.history])
 chat.ui.onSubmit = submit

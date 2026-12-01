@@ -18,25 +18,21 @@ private final class ItemListSelection: ObservableObject {
     }
 }
 
-final class SettingsItemList: NSView {
+final class SettingsItemList {
     struct Position {
         fileprivate let selection: SettingsItemKey?, leading: SettingsItemKey?
     }
     let section: SettingsSection
+    private(set) var page = AnyView(EmptyView())
     private let selection = ItemListSelection()
     var position: Position { Position(selection:selection.selected,leading:selection.leading) }
     init(items:[SettingsListItem],section:SettingsSection,window:NSWindow,preferences:PetPreferences,
          back:@escaping () -> Void,play:@escaping (SettingsListItem) -> Void) {
         self.section = section
-        super.init(frame:.zero)
         let page = ItemListView(items:items, section:section, preferences:preferences, selection:selection,
                                 window:window, back:back, play:play)
-        let host = NSHostingView(rootView:page)
-        host.frame = bounds
-        host.autoresizingMask = [.width,.height]
-        addSubview(host)
+        self.page = AnyView(page)
     }
-    required init?(coder:NSCoder) { fatalError() }
     func restore(_ position:Position?) {
         selection.selected = position?.selection
         selection.leading = position?.leading

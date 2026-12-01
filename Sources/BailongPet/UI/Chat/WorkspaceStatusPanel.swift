@@ -23,11 +23,10 @@ final class WorkspaceStatusPanel {
         panel.tracksContentCursor = true; panel.acceptsMouseMovedEvents = true
         let background = BubbleBackgroundView()
         panel.contentView = background
-        let close = BubbleCloseButton(); close.onClose = { [weak self] in self?.preferences.set(false,for:"gitWindowEnabled") }
         workspace.configure(compact:false,fontSize:13,monochromeDirectory:true)
         workspace.spacing = 6
         let host = NSHostingView(rootView: HStack(spacing: 6) {
-            NativeControl(view: close).frame(width: 22, height: 22)
+            PetCloseButton { [weak self] in self?.preferences.set(false,for:"gitWindowEnabled") }.frame(width: 22, height: 22)
             FlexibleNativeControl(view: workspace)
         }.padding(.horizontal, 10).padding(.vertical, 8))
         host.sizingOptions = []; host.frame = background.body.bounds

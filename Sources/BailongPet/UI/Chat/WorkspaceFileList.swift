@@ -1,94 +1,135 @@
 import SwiftUI
 
-final class WorkspaceFileTableRow:NSTableRowView {
-    private var tracking:NSTrackingArea?
-    private var hovered = false
-    override var interiorBackgroundStyle:NSView.BackgroundStyle {.normal}
-    override func updateTrackingAreas() {
-        if let tracking {removeTrackingArea(tracking)}
-        let area = NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self,userInfo:nil)
-        tracking = area; addTrackingArea(area); super.updateTrackingAreas()
+struct WorkspaceFileItem: Identifiable {
+    enum ID: Hashable {
+        case file(String, GitWorkspaceStatus.Group?, String?)
+        case group(GitWorkspaceStatus.Group)
+        case stash(String), subject(String), loading, operation
     }
-    override func mouseEntered(with event:NSEvent) {hovered = true; needsDisplay = true}
-    override func mouseExited(with event:NSEvent) {hovered = false; needsDisplay = true}
-    override func drawBackground(in dirtyRect:NSRect) {
-        guard hovered,!isSelected else {return}
-        WorkspaceFileHighlight.draw(bounds,selected:false,emphasized:false,appearance:effectiveAppearance)
-    }
-    override func drawSelection(in dirtyRect:NSRect) {
-        guard selectionHighlightStyle != .none else {return}
-        WorkspaceFileHighlight.draw(bounds,selected:true,emphasized:isEmphasized,appearance:effectiveAppearance)
+    let id: ID
+    let content: AnyView
+    var url: URL? = nil
+    var group: GitWorkspaceStatus.Group? = nil
+    var diff: WorkspaceDiffTarget? = nil
+}
+
+private struct FileRowBounds: PreferenceKey {
+    static let defaultValue: [WorkspaceFileItem.ID: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [WorkspaceFileItem.ID: Anchor<CGRect>], nextValue: () -> [WorkspaceFileItem.ID: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, next in next })
     }
 }
 
-// 两种文件详情共用原生透明列表；单击选择，双击定位文件，右键与重压共用菜单。
-final class WorkspaceFileTable:NSTableView {
-    var fileURLForRow:(Int) -> URL? = {_ in nil}
-    var fileGroupForRow:(Int) -> GitWorkspaceStatus.Group? = {_ in nil}
-    var diffForRow:(Int) -> WorkspaceDiffTarget? = {_ in nil}
-    var onDiff:(WorkspaceDiffTarget) -> Void = {_ in}
-    private weak var diffButton:NSButton?
-    override init(frame:NSRect) {
-        super.init(frame:frame)
-        style = .plain; backgroundColor = .clear; headerView = nil
-        columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        target = self; doubleAction = #selector(revealClickedFile)
-        NotificationCenter.default.addObserver(self,selector:#selector(selectionChanged),
-            name:NSTableView.selectionDidChangeNotification,object:self)
-        let forceClick = WorkspaceFileForceClick(target:self,action:#selector(showForceClickMenu(_:)))
-        forceClick.canOpenMenu = { [weak self] event in
-            guard let self else {return false}
-            let index = row(at:convert(event.locationInWindow,from:nil))
-            return index >= 0 && (fileURLForRow(index) != nil || fileGroupForRow(index) != nil)
+/// SwiftUI has no deep-click gesture on macOS 14. Resolve the pressed SwiftUI row in the hosting window.
+private struct FilePressureMenu: NSViewRepresentable {
+    let canOpen: (CGPoint) -> Bool
+    let menuAt: (CGPoint) -> NSMenu?
+    final class AnchorView: NSView {
+        var canOpen: (CGPoint) -> Bool = { _ in false }
+        var menuAt: (CGPoint) -> NSMenu? = { _ in nil }
+        private weak var installed: NSView?
+        private lazy var pressure = WorkspaceFileForceClick(target:self, action:#selector(openMenu))
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            installed?.removeGestureRecognizer(pressure)
+            installed = window?.contentView
+            pressure.canOpenMenu = { [weak self] event in
+                guard let self else { return false }
+                let point = convert(event.locationInWindow, from:nil)
+                return visibleRect.contains(point) && canOpen(point)
+            }
+            installed?.addGestureRecognizer(pressure)
         }
-        addGestureRecognizer(forceClick)
-    }
-    required init?(coder:NSCoder) {fatalError()}
-    @objc private func showForceClickMenu(_ gesture:WorkspaceFileForceClick) {
-        guard let event = gesture.mouseDownEvent,let menu = menu(for:event) else {return}
-        NSMenu.popUpContextMenu(menu,with:event,for:self)
-    }
-    override func menu(for event:NSEvent) -> NSMenu? {
-        let index = row(at:convert(event.locationInWindow,from:nil))
-        guard index >= 0 else {return nil}
-        let file = fileURLForRow(index), group = fileGroupForRow(index)
-        guard file != nil || group != nil else {return nil}
-        if file != nil {selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false)}
-        let groupPaths = group.map {group in
-            { [weak self] in self?.filePaths(in:group) ?? [] }
-        }
-        let reveal = file.map {file in {WorkspaceFileMenu.reveal(file)}}
-        let openDiff = onDiff
-        let diff = diffForRow(index).map {target in {openDiff(target)}}
-        return WorkspaceFileMenu.make(path:file?.path,reveal:reveal,diff:diff,groupPaths:groupPaths) { [weak self] in
-            self?.filePaths() ?? []
+        @objc private func openMenu() {
+            guard let event = pressure.mouseDownEvent, let menu = menuAt(convert(event.locationInWindow, from:nil)) else { return }
+            NSMenu.popUpContextMenu(menu, with:event, for:self)
         }
     }
-    func makeDiffButton() -> NSButton {
-        let button = NSButton(title:L10n.text(.workspace,"workspaceDiff.open"),target:self,action:#selector(openSelectedDiff))
-        button.controlSize = .small; button.bezelStyle = .rounded
-        diffButton = button; selectionChanged()
-        return button
+    func makeNSView(context: Context) -> AnchorView { AnchorView() }
+    func updateNSView(_ view: AnchorView, context: Context) { view.canOpen = canOpen; view.menuAt = menuAt }
+}
+
+struct WorkspaceFileList: View {
+    let items: [WorkspaceFileItem]
+    let height: CGFloat
+    let title: String
+    let onDiff: (WorkspaceDiffTarget) -> Void
+    @ViewState private var selection: WorkspaceFileItem.ID?
+    private func paths(_ group: GitWorkspaceStatus.Group? = nil) -> [String] {
+        items.compactMap { group == nil || $0.group == group ? $0.url?.path : nil }
     }
-    @objc private func selectionChanged() {diffButton?.isEnabled = selectedRow >= 0 && diffForRow(selectedRow) != nil}
-    @objc private func openSelectedDiff() {if selectedRow >= 0,let target = diffForRow(selectedRow) {onDiff(target)}}
-    @objc private func revealClickedFile() {
-        guard clickedRow >= 0,let file = fileURLForRow(clickedRow) else {return}
-        WorkspaceFileMenu.reveal(file)
+    private func menu(_ item: WorkspaceFileItem) -> NSMenu? {
+        guard item.url != nil || item.group != nil else { return nil }
+        return WorkspaceFileMenu.make(path:item.url?.path, reveal:item.url.map { url in { WorkspaceFileMenu.reveal(url) } },
+            diff:item.diff.map { target in { onDiff(target) } }, groupPaths:item.group.map { group in { paths(group) } }) { paths() }
     }
-    private func filePaths(in group:GitWorkspaceStatus.Group? = nil) -> [String] {
-        (0..<numberOfRows).compactMap {row in
-            guard group == nil || fileGroupForRow(row) == group else {return nil}
-            return fileURLForRow(row)?.path
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            List(selection: $selection) {
+                ForEach(items) { item in
+                    item.content.contentShape(Rectangle()).tag(item.id)
+                        .selectionDisabled(item.url == nil)
+                        .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                        .anchorPreference(key: FileRowBounds.self, value: .bounds) { [item.id:$0] }
+                        .contextMenu {
+                            if item.url != nil || item.group != nil {
+                                if let target = item.diff {
+                                    Button { onDiff(target) } label: { Label(L10n.text(.workspace,"workspaceDiff.open"),systemImage:"doc.text.magnifyingglass") }
+                                    Divider()
+                                }
+                                if let url = item.url {
+                                    Button { WorkspaceFileMenu.reveal(url) } label: {
+                                        Label { Text(L10n.text(.workspace,"workspaceFileActions.make.menuItem")) } icon: { Image(nsImage:AppIcons.finder) }
+                                    }
+                                    Button { WorkspaceFileMenu.copyFilePaths([url.path]) } label: { Label(L10n.text(.workspace,"workspaceFileActions.make.menuItem.2"),systemImage:"doc.on.doc") }
+                                    Divider()
+                                }
+                                if let group = item.group {
+                                    Button { WorkspaceFileMenu.copyFilePaths(paths(group)) } label: { Label(L10n.text(.workspace,"workspaceFileActions.make.menuItem.3"),systemImage:"doc.on.clipboard") }
+                                }
+                                Button { WorkspaceFileMenu.copyFilePaths(paths()) } label: { Label(L10n.text(.workspace,"workspaceFileActions.make.menuItem.4"),systemImage:"list.bullet.clipboard") }
+                            }
+                        }
+                        .simultaneousGesture(TapGesture(count:2).onEnded { if let url = item.url { WorkspaceFileMenu.reveal(url) } })
+                }
+            }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0).scrollContentBackground(.hidden)
+                .accessibilityLabel(title).frame(height:height)
+                .overlayPreferenceValue(FileRowBounds.self) { anchors in
+                    GeometryReader { proxy in
+                        let rects = anchors.mapValues { proxy[$0] }
+                        let hitItem: (CGPoint) -> WorkspaceFileItem? = { point in
+                            guard let id = rects.first(where: { $0.value.contains(point) })?.key else { return nil }
+                            return items.first { $0.id == id }
+                        }
+                        FilePressureMenu(canOpen: { point in
+                            guard let item = hitItem(point) else { return false }
+                            return item.url != nil || item.group != nil
+                        }) { point in
+                            guard let item = hitItem(point) else { return nil }
+                            if item.url != nil { selection = item.id }
+                            return menu(item)
+                        }.allowsHitTesting(false)
+                    }
+                }
+            if items.contains(where: { $0.diff != nil }) {
+                let target = items.first(where: { $0.id == selection })?.diff
+                Button(L10n.text(.workspace,"workspaceDiff.open")) { if let target { onDiff(target) } }
+                    .disabled(target == nil).controlSize(.small)
+            }
         }
     }
 }
 
-// Git 文件状态与本轮修改共用图标槽、文件名和右侧计数列。
-final class WorkspaceFileRow:NSView {
-    init(title:String,symbol:String,color:NSColor,detail:String,lines:FileEditSummary.Lines? = nil,countWidths:(added:CGFloat,removed:CGFloat)? = nil,directory:String? = nil,change:String? = nil) {
-        super.init(frame:.zero)
-        let row = HStack(spacing: 8) {
+struct WorkspaceFileRow: View {
+    let title: String, symbol: String, color: NSColor, detail: String
+    var lines: FileEditSummary.Lines?
+    var countWidths: (added: CGFloat, removed: CGFloat)?
+    var directory: String?
+    var change: String?
+    var body: some View {
+        HStack(spacing: 8) {
             Image(systemName: symbol).font(.system(size: 13,weight: .semibold)).foregroundStyle(Color(nsColor: color)).frame(width: 16)
             Text(title).font(.system(size: 12,weight: .semibold)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
             if let directory, !directory.isEmpty {
@@ -110,11 +151,8 @@ final class WorkspaceFileRow:NSView {
                 }
             }
         }.padding(.leading,4).padding(.trailing,6)
-        let host = NSHostingView(rootView: row)
-        host.sizingOptions = []; host.frame = bounds; host.autoresizingMask = [.width,.height]; addSubview(host)
-        hoverHelp = detail; setAccessibilityLabel((change.map {$0+"，"} ?? "")+detail+(lines.map {L10n.format(.workspace,"workspaceFileList.text",String(describing:$0.added),String(describing:$0.removed))} ?? ""))
+            .help(detail).accessibilityElement(children:.combine)
     }
-    required init?(coder:NSCoder) {fatalError()}
     static let countFont = NSFont.monospacedSystemFont(ofSize:12,weight:.semibold)
     static func symbol(for entry:GitWorkspaceStatus.Entry) -> (String,NSColor) {
         if entry.group == .conflicted {return ("exclamationmark.triangle",StatusTextColor.red)}
@@ -129,9 +167,8 @@ final class WorkspaceFileRow:NSView {
     }
 }
 
-final class TurnFileEditsDetails:NSViewController,NSTableViewDataSource,NSTableViewDelegate {
+final class TurnFileEditsDetails:NSViewController {
     private let edits:[FileEditSummary],directory:String
-    private let table = WorkspaceFileTable()
     var onDiff:(WorkspaceDiffTarget) -> Void = {_ in}
     private let countWidths:(added:CGFloat,removed:CGFloat)
     private let repeatedNames:Set<String>
@@ -145,50 +182,18 @@ final class TurnFileEditsDetails:NSViewController,NSTableViewDataSource,NSTableV
     }
     required init?(coder:NSCoder) {fatalError()}
     override func loadView() {
-        let column = NSTableColumn(identifier:.init("file")); column.resizingMask = .autoresizingMask; table.addTableColumn(column)
-        table.rowHeight = 32; table.delegate = self; table.dataSource = self
-        table.fileURLForRow = { [weak self] row in
-            guard let self,self.edits.indices.contains(row) else {return nil}
-            return URL(fileURLWithPath:self.edits[row].path,relativeTo:URL(fileURLWithPath:self.directory,isDirectory:true)).standardizedFileURL
+        let base = directory.isEmpty ? nil : URL(fileURLWithPath:directory,isDirectory:true)
+        let items = edits.map { edit in
+            let name = (edit.path as NSString).lastPathComponent
+            let row = WorkspaceFileRow(title: repeatedNames.contains(name) ? edit.path : name,
+                symbol:"doc",color:.secondaryLabelColor,detail:edit.path,lines:edit.lines,countWidths:countWidths)
+            return WorkspaceFileItem(id:.file(edit.path,nil,nil),content:AnyView(row.frame(height:32)),
+                url:URL(fileURLWithPath:edit.path,relativeTo:base).standardizedFileURL,
+                diff:.turn(directory:base,edits:edits,path:edit.path))
         }
-        table.diffForRow = { [weak self] row in
-            guard let self,edits.indices.contains(row) else {return nil}
-            let base = directory.isEmpty ? nil : URL(fileURLWithPath:directory,isDirectory:true)
-            return .turn(directory:base,edits:edits,path:edits[row].path)
-        }
-        table.onDiff = onDiff
-        table.setAccessibilityLabel(L10n.text(.workspace,"workspaceFileList.loadView.text"))
-        let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        scroll.drawsBackground = false; scroll.contentView.drawsBackground = false; scroll.verticalScrollElasticity = .allowed
-        let button = table.makeDiffButton()
-        let height = min(340,max(32,CGFloat(edits.count)*34))
-        let host = NSHostingView(rootView: VStack(alignment: .trailing, spacing: 4) {
-            FlexibleNativeControl(view: scroll).frame(height: height)
-            NativeControl(view: button)
-        }.padding(8).frame(width: 440))
+        let list = WorkspaceFileList(items:items,height:min(340,max(32,CGFloat(edits.count)*34)),
+            title:L10n.text(.workspace,"workspaceFileList.loadView.text"),onDiff:onDiff)
+        let host = NSHostingView(rootView:list.padding(8).frame(width:440).modifier(PetAccentTint()))
         preferredContentSize = host.fittingSize; host.setFrameSize(preferredContentSize); view = host
     }
-    func numberOfRows(in tableView:NSTableView) -> Int {edits.count}
-    func tableView(_ tableView:NSTableView,rowViewForRow row:Int) -> NSTableRowView? {WorkspaceFileTableRow()}
-    func tableView(_ tableView:NSTableView,viewFor tableColumn:NSTableColumn?,row:Int) -> NSView? {
-        let edit = edits[row], name = (edits[row].path as NSString).lastPathComponent
-        return WorkspaceFileRow(title:repeatedNames.contains(name) ? edit.path : name,symbol:"doc",color:.secondaryLabelColor,detail:edit.path,lines:edit.lines,countWidths:countWidths)
-    }
-}
-
-final class RepositoryLinkButton:NSButton,LinkCursorControl {
-    private let url:URL
-    init(url:URL,label:String? = nil) {
-        self.url = url; super.init(frame:.zero)
-        isBordered = false; bezelStyle = .inline; alignment = .left
-        let attributes = LinkAppearance.attributes.merging([.font:NSFont.systemFont(ofSize:11)]) {_,new in new}
-        attributedTitle = NSAttributedString(string:label ?? url.absoluteString,attributes:attributes)
-        (cell as? NSButtonCell)?.lineBreakMode = .byTruncatingMiddle
-        setHoverHelp(url.absoluteString) { [weak self] in self?.hasTruncatedTitle == true }
-        target = self; action = #selector(open); setAccessibilityLabel(L10n.text(.workspace,"workspaceFileList.text.2")+url.absoluteString)
-    }
-    required init?(coder:NSCoder) {fatalError()}
-    override func acceptsFirstMouse(for event:NSEvent?) -> Bool {true}
-    override func resetCursorRects() {super.resetCursorRects(); LinkAppearance.addCursorRect(bounds,to:self)}
-    @objc private func open() {NSWorkspace.shared.open(url)}
 }

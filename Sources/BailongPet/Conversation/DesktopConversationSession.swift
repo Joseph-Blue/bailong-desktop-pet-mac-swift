@@ -517,15 +517,12 @@ final class DesktopConversationSession {
         let key = conversation.key
         guard desktopUnconfirmed.contains(key) else {return}
         CodexConnection.openConversation(conversation.threadID)
-        let alert = NSAlert(); alert.messageText = L10n.text(.conversation,"desktopConversationSession.checkDelivery.messageText")
         if let submission = unconfirmedSubmissions[key] {
-            alert.messageText = L10n.text(.conversation,"desktopConversationSession.checkDelivery.messageText.2")
-            alert.informativeText = L10n.text(.conversation,"desktopConversationSession.checkDelivery.informativeText")
-            alert.addButton(withTitle:L10n.text(.conversation,"desktopConversationSession.checkDelivery.button"))
-            alert.addButton(withTitle:L10n.text(.conversation,"desktopConversationSession.checkDelivery.button.2"))
-            alert.addButton(withTitle:L10n.text(.conversation,submission.channel == .accessibility ? "desktopConversationSession.checkDelivery.button.4" : "desktopConversationSession.checkDelivery.button.3"))
-            alert.applyAccent()
-            alert.beginSheetModal(for:parent) { [weak self] response in
+            let buttons = ["desktopConversationSession.checkDelivery.button","desktopConversationSession.checkDelivery.button.2",
+                           submission.channel == .accessibility ? "desktopConversationSession.checkDelivery.button.4" : "desktopConversationSession.checkDelivery.button.3"]
+            PetDialog(L10n.text(.conversation,"desktopConversationSession.checkDelivery.messageText.2"),
+                message:L10n.text(.conversation,"desktopConversationSession.checkDelivery.informativeText"),
+                buttons:buttons.map { L10n.text(.conversation,$0) }, cancel:0).present(on:parent) { [weak self] response in
                 guard let self,self.unconfirmedSubmissions[key]?.request == submission.request,
                       self.store.conversations.contains(where:{$0 === conversation}),
                       response == .alertSecondButtonReturn || response == .alertThirdButtonReturn else {return}
@@ -536,9 +533,10 @@ final class DesktopConversationSession {
             }
             return
         }
-        alert.informativeText = L10n.format(.conversation,"desktopConversationSession.checkDelivery.informativeText.2",String(describing:conversation.title))
-        alert.addButton(withTitle:L10n.text(.conversation,"desktopConversationSession.checkDelivery.button")); alert.addButton(withTitle:L10n.text(.conversation,"desktopConversationSession.checkDelivery.button.4")); alert.applyAccent()
-        alert.beginSheetModal(for:parent) { [weak self] response in
+        PetDialog(L10n.text(.conversation,"desktopConversationSession.checkDelivery.messageText"),
+            message:L10n.format(.conversation,"desktopConversationSession.checkDelivery.informativeText.2",conversation.title),
+            buttons:[L10n.text(.conversation,"desktopConversationSession.checkDelivery.button"),
+                     L10n.text(.conversation,"desktopConversationSession.checkDelivery.button.4")],cancel:0).present(on:parent) { [weak self] response in
             guard response == .alertSecondButtonReturn,let self,self.store.conversations.contains(where:{$0 === conversation}) else {return}
             self.desktopUnconfirmed.remove(key); self.desktopReplyNotes[key]?[.legacy] = nil; self.onChange()
         }

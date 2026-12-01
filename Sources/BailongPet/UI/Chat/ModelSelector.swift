@@ -2,20 +2,17 @@ import SwiftUI
 import Combine
 
 // 两个聊天入口共享偏好；模型与可用思考档位均来自 app-server。
-final class ModelSelector: ModelSummaryButton, NSPopoverDelegate {
+final class ModelSelector: ModelSummary, NSPopoverDelegate {
     let settings: ChatModelSettings
     private let popover = AnchoredPopover()
     var onSummaryChange:() -> Void = {}
     init(_ settings: ChatModelSettings) {
-        self.settings = settings; super.init(frame:.zero)
+        self.settings = settings; super.init()
         popover.delegate = self
-        image = NSImage(systemSymbolName:"chevron.down",accessibilityDescription:nil); imagePosition = .imageTrailing
-        target = self; action = #selector(openChoices)
-        setAccessibilityLabel(L10n.text(.conversation,"modelSelector.text"))
+        accessibilityTitle = L10n.text(.conversation,"modelSelector.text")
         NotificationCenter.default.addObserver(self,selector:#selector(updateTitle),name:ChatModelSettings.changed,object:settings)
         updateTitle()
     }
-    required init?(coder:NSCoder) {fatalError()}
     @objc private func updateTitle() {
         let summary = ModelPresentation.summary(model:settings.currentModelID ?? L10n.text(.conversation,"modelSelector.summary"),displayName:settings.currentModel?.displayName,
             effort:settings.effortTitle,provider:settings.summaryProvider)
@@ -23,8 +20,8 @@ final class ModelSelector: ModelSummaryButton, NSPopoverDelegate {
         let changed = setSummary(summary,speed:speed,providerIcon:AppIcons.apiProvider(settings.providerIconID))
         var details = [summary,settings.providerTitle.map {L10n.text(.conversation,"modelSelector.updateTitle.text")+$0}].compactMap {$0}.joined(separator:"\n")
         if speed != .standard {details += L10n.text(.conversation,"composerControls.update.text.5")+speed.title}
-        setHoverHelp(details) { [weak self] in
-            speed != .standard || self?.hasTruncatedTitle == true
+        anchor.setHoverHelp(details) { [weak self] in
+            guard let self else { return false }; return speed != .standard || contentWidth > anchor.bounds.width + 1
         }
         if changed {onSummaryChange()}
     }
@@ -38,11 +35,11 @@ final class ModelSelector: ModelSummaryButton, NSPopoverDelegate {
         // 模型下拉菜单由 AppKit 单独呈现，仍属于这个输入气泡的操作。
         return window.map {$0.level >= .popUpMenu} ?? false
     }
-    @objc private func openChoices() {
+    func openChoices() {
         if popover.isShown {popover.performClose(nil); return}
         settings.onLoad(false)
-        let available = window?.screen?.visibleFrame.size ?? NSSize(width:1024,height:768)
-        let controls = ModelSelectorContent(settings,fontSize:font?.pointSize ?? 13,
+        let available = anchor.window?.screen?.visibleFrame.size ?? NSSize(width:1024,height:768)
+        let controls = ModelSelectorContent(settings,fontSize:font.pointSize,
             maximumSize:NSSize(width:max(1,available.width-48),height:max(1,available.height-80)))
         controls.onResize = { [weak self] size in
             guard let self,self.popover.contentSize != size else {return}
@@ -51,7 +48,7 @@ final class ModelSelector: ModelSummaryButton, NSPopoverDelegate {
         popover.contentViewController = controls; popover.behavior = .transient; popover.animates = DisclosureMotion.enabled
         _ = controls.view; popover.contentSize = controls.preferredContentSize
         // 使用 AppKit 的视图边界锚点，弹窗随按钮的实际尺寸更新位置。
-        popover.show(relativeTo:.zero,of:self,preferredEdge:.maxY)
+        popover.show(relativeTo:anchor.bounds,of:anchor,preferredEdge:.maxY)
     }
 }
 extension ChatModelSettings: ObservableObject {
@@ -123,7 +120,7 @@ struct ModelChoicesView: View {
             if options.count > 1 {
                 let current = options.firstIndex { $0.reasoningEffort == settings.currentEffort } ?? 0
                 AccentSlider(text("loadView.text"), value:Binding(get:{ effortDraft ?? Double(current) },set:{ effortDraft = $0 }),
-                    range:0...Double(options.count-1),step:1,ticks:options.count,snapsToTicks:true,editingChanged:{ editing in
+                    range:0...Double(options.count-1),step:1,ticks:options.count,editingChanged:{ editing in
                         if !editing,let effortDraft {
                             let index = Int(effortDraft.rounded())
                             if options.indices.contains(index) { settings.chooseEffort(options[index].reasoningEffort) }

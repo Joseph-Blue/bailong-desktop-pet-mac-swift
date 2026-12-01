@@ -1,6 +1,6 @@
 import SwiftUI
 
-private final class BubbleHeadingField:NSTextField {
+private final class BubbleHeadingAnchor:NSView {
     var colorsChanged:(() -> Void)?
     override init(frame:NSRect) {
         super.init(frame:frame)
@@ -31,9 +31,11 @@ final class Bubble {
         refreshCloseButtonPosition()
     }
     private let surface = NSHostingView(rootView: AnyView(EmptyView()))
-    private let title = BubbleHeadingField(wrappingLabelWithString:"")
-    private let headingSpinner = NSTextField(labelWithString:"")
-    private let headingIcon = TaskActivitySymbolView(frame:.zero)
+    private let headingAnchor = BubbleHeadingAnchor(frame:.zero)
+    private lazy var title = ProgressLabel(anchor:headingAnchor)
+    private var truncatesHeading = false
+    private let headingSpinner = ProgressLabel()
+    private let headingIcon = ActivitySymbol()
     private var headingActivity:TaskActivity?
     private let text = MessageTextView()
     private let scroll = BubbleBodyScrollView()
@@ -42,17 +44,17 @@ final class Bubble {
     private var workspaceAttached = false, workspaceSuppressed = false, preparingDisplay = false
     var workspaceProvider:(String) -> (conversation:Conversation,executing:Bool)? = {_ in nil}
     var onVisibilityChange:() -> Void = {}
-    private let closeButton = BubbleCloseButton()
     private var closeButtonOnRight = false
     private var closeButtonScreenMidX:CGFloat?
     private var closeButtonPreferenceObserver:NSObjectProtocol?
-    private var details: ActionButton!
-    private var codexButton: ActionButton!
-    private var retryButton: ActionButton!
-    private var approvalReject:ActionButton!, approvalAllow:ActionButton!
+    private var details: BubbleAction!
+    private var codexButton: BubbleAction!
+    private var retryButton: BubbleAction!
+    private var approvalReject:BubbleAction!, approvalAllow:BubbleAction!
     private var approval:ApprovalPresentation?
-    private var previousCard:ActionButton!, nextCard:ActionButton!, replyButton:ActionButton!
-    private let cardCount = NSTextField(labelWithString:"")
+    private var previousCard:BubbleAction!, nextCard:BubbleAction!, replyButton:BubbleAction!
+    private var cardCount = ""
+    private var countFont = NSFont.monospacedDigitSystemFont(ofSize:11,weight:.regular)
     private let cardStore = BubbleCardStore()
     private var cards:[BubbleCard] {cardStore.cards}
     private var cardIndex:Int? {cardStore.cardIndex}
@@ -72,11 +74,10 @@ final class Bubble {
     private var headingStarted = 0.0
     private var headingAnimated = false
     private var renderedHeadingSignature = ""
-    private let elapsedIcon = NSImageView()
-    private let elapsedLabel = NSTextField(labelWithString:"00:00")
+    private let elapsedLabel = ProgressLabel("00:00")
     private var elapsedTimer: Timer?
-    private let taskProgress = ProgressMarqueeView(frame:.zero)
-    private let taskProgressIcon = TaskActivitySymbolView(frame:.zero)
+    private let taskProgress = ProgressMarquee()
+    private let taskProgressIcon = ActivitySymbol()
     private var displayedFailure:AppFailure?
     private var progressTaskKey:String?
     private var activityTiming:TaskTiming?
@@ -93,8 +94,8 @@ final class Bubble {
     var fileLinkDirectory: (() -> URL?)? {didSet {text.linkBaseDirectory = fileLinkDirectory}}
     private var currentBody = ""
     private var questionForm:QuestionForm?
-    private var previousQuestion:ActionButton!
-    private var skipQuestion:ActionButton!
+    private var previousQuestion:BubbleAction!
+    private var skipQuestion:BubbleAction!
     var onQuestionsSkipped: ((Set<String>) -> Void)?
     private var questionModels = [TaskQuestion]()
     private var questionSize:NSSize?
@@ -185,10 +186,10 @@ final class Bubble {
     }
     private func updateCardNavigation() {
         let hasCard = cardIndex != nil
-        previousCard.isHidden = !hasCard; nextCard.isHidden = !hasCard; cardCount.isHidden = !hasCard
+        previousCard.isHidden = !hasCard; nextCard.isHidden = !hasCard
         previousCard.isEnabled = !submittingQuestion && (cardIndex ?? 0) > 0
         nextCard.isEnabled = !submittingQuestion && (cardIndex ?? cards.count) < cards.count-1
-        cardCount.stringValue = "\((cardIndex ?? 0)+1) / \(cards.count)"
+        cardCount = "\((cardIndex ?? 0)+1) / \(cards.count)"
         replyButton.isHidden = cardIndex.flatMap {cards[$0].reply} == nil
         replyButton.isEnabled = !submittingQuestion
     }
@@ -250,8 +251,8 @@ final class Bubble {
         surface.frame = content.body.bounds
         surface.autoresizingMask = [.width, .height]
         content.body.addSubview(surface)
-        title.isSelectable = false; title.font = .boldSystemFont(ofSize:13)
-        title.colorsChanged = { [weak self] in
+        title.font = .boldSystemFont(ofSize:13)
+        headingAnchor.colorsChanged = { [weak self] in
             guard let self else {return}
             self.renderedHeadingSignature = ""
             if self.headingAnimated {self.setHeading(self.plainHeading,animated:true)}
@@ -275,7 +276,6 @@ final class Bubble {
             self.layoutTextBody(); self.onCardLayout()
         }
         scroll.setBody(text,height:0)
-        closeButton.onClose = { [weak self] in self?.hide(); self?.onClose() }
         closeButtonPreferenceObserver = NotificationCenter.default.addObserver(
             forName:PetPreferences.didChange,object:nil,queue:.main
         ) { [weak self] note in
@@ -284,7 +284,7 @@ final class Bubble {
                   self.visible else {return}
             self.refreshCloseButtonPosition()
         }
-        details = ActionButton(L10n.text(.tasks,"bubble.button")) { [weak self] in
+        details = BubbleAction(L10n.text(.tasks,"bubble.button")) { [weak self] in
             guard let self else{return}
             if let form = self.questionForm,let submit = self.onQuestionSubmit {
                 if !form.isLast {form.advance(); return}
@@ -312,49 +312,41 @@ final class Bubble {
             let action = self.onDetails
             self.hide(); self.onClose(); action()
         }
-        approvalReject = ActionButton(L10n.text(.tasks,"bubble.button.2")) { [weak self] in self?.submitApproval(false) }
-        approvalAllow = ActionButton(L10n.text(.tasks,"bubble.button.3")) { [weak self] in self?.submitApproval(true) }
+        approvalReject = BubbleAction(L10n.text(.tasks,"bubble.button.2")) { [weak self] in self?.submitApproval(false) }
+        approvalAllow = BubbleAction(L10n.text(.tasks,"bubble.button.3")) { [weak self] in self?.submitApproval(true) }
         for button in [approvalReject!,approvalAllow!] {
-            button.acceptsKeyboardActivation = false; button.keyEquivalent = ""
-            button.imagePosition = .imageLeading
+            button.acceptsKeyboardActivation = false
         }
         approvalReject.semanticColor = .systemRed; approvalAllow.semanticColor = .systemGreen
         approvalReject.image = NSImage(systemSymbolName:"xmark",accessibilityDescription:nil)
         approvalAllow.image = NSImage(systemSymbolName:"checkmark",accessibilityDescription:nil)
         approvalReject.isHidden = true; approvalAllow.isHidden = true
-        previousCard = ActionButton("") { [weak self] in self?.navigateCard(-1) }
-        nextCard = ActionButton("") { [weak self] in self?.navigateCard(1) }
-        replyButton = ActionButton(L10n.text(.tasks,"bubble.button.4")) { [weak self] in
+        previousCard = BubbleAction("") { [weak self] in self?.navigateCard(-1) }
+        nextCard = BubbleAction("") { [weak self] in self?.navigateCard(1) }
+        replyButton = BubbleAction(L10n.text(.tasks,"bubble.button.4")) { [weak self] in
             guard let self,let index = self.cardIndex,let action = self.cards[index].reply else {return}
             self.hide(); action()
         }
-        replyButton.keepsAccentWhenInactive = true; replyButton.emphasize()
+        replyButton.emphasize()
         for (button,symbol,name) in [(previousCard!,"chevron.left",L10n.text(.tasks,"bubble.text")),(nextCard!,"chevron.right",L10n.text(.tasks,"bubble.text.2"))] {
             button.image = NSImage(systemSymbolName:symbol,accessibilityDescription:name)
-            button.imagePosition = .imageOnly; button.setAccessibilityLabel(name)
+            button.accessibilityTitle = name
         }
-        cardCount.font = .monospacedDigitSystemFont(ofSize:11,weight:.regular); cardCount.textColor = .secondaryLabelColor; cardCount.alignment = .center
-        [previousCard!,nextCard!,replyButton!,cardCount].forEach {$0.isHidden = true}
-        previousQuestion = ActionButton(L10n.text(.tasks,"bubble.button.5")) { [weak self] in self?.questionForm?.previousPage() }
-        skipQuestion = ActionButton(L10n.text(.tasks,"bubble.button.6")) { [weak self] in self?.questionForm?.skipPage() }
+        [previousCard!,nextCard!,replyButton!].forEach {$0.isHidden = true}
+        previousQuestion = BubbleAction(L10n.text(.tasks,"bubble.button.5")) { [weak self] in self?.questionForm?.previousPage() }
+        skipQuestion = BubbleAction(L10n.text(.tasks,"bubble.button.6")) { [weak self] in self?.questionForm?.skipPage() }
         previousQuestion.isHidden = true; skipQuestion.isHidden = true
-        details.keepsAccentWhenInactive = true
-        codexButton = ActionButton(L10n.text(.tasks,"bubble.button.7")) { [weak self] in
+        codexButton = BubbleAction(L10n.text(.tasks,"bubble.button.7")) { [weak self] in
             guard let self else {return}
             let action = self.onCodex
             self.approval?.request.handoffToCodex()
             self.hide(); self.onClose(); action()
         }
-        codexButton.image = AppIcons.openAI; codexButton.imagePosition = .imageLeading; codexButton.imageScaling = .scaleProportionallyDown
-        codexButton.keepsAccentWhenInactive = true
-        retryButton = ActionButton(L10n.text(.tasks,"bubble.button.8")) {}; retryButton.keepsAccentWhenInactive = true; retryButton.emphasize(); retryButton.isHidden = true
-        elapsedIcon.image = NSImage(systemSymbolName:"stopwatch",accessibilityDescription:L10n.text(.tasks,"bubble.accessibilityDescription"))
-        elapsedIcon.contentTintColor = .labelColor
-        elapsedLabel.alignment = .right; elapsedLabel.textColor = .labelColor
-        elapsedIcon.isHidden = true; elapsedLabel.isHidden = true
+        codexButton.image = AppIcons.openAI
+        retryButton = BubbleAction(L10n.text(.tasks,"bubble.button.8")) {}; retryButton.emphasize(); retryButton.isHidden = true
+        elapsedLabel.textColor = .labelColor
         taskProgress.isHidden = true; taskProgress.textColor = .secondaryLabelColor
-        taskProgressIcon.isHidden = true
-        headingSpinner.isHidden = true; headingIcon.isHidden = true
+        headingSpinner.isHidden = true
     }
     func suppressWorkspace(_ suppressed:Bool) {
         guard workspaceSuppressed != suppressed else {return}
@@ -385,17 +377,17 @@ final class Bubble {
             layout(bodyHeight:layoutBodyHeight); onCardLayout()
         }
     }
-    private var actionButtons:[ActionButton] {[details,codexButton,replyButton,retryButton,previousCard,nextCard,previousQuestion,skipQuestion,approvalReject,approvalAllow]}
+    private var actionButtons:[BubbleAction] {[details,codexButton,replyButton,retryButton,previousCard,nextCard,previousQuestion,skipQuestion,approvalReject,approvalAllow]}
     private func configureButtons() {
         let fontSize = preferences.number("messageFontSize")*scale
-        for button in actionButtons {button.configureFlexible(font:.systemFont(ofSize:fontSize))}
+        for button in actionButtons where button.font.pointSize != fontSize {button.font = .systemFont(ofSize:fontSize)}
         details.hoverHelp = questionForm == nil ? nil : preferences.sendShortcut.hint
-        cardCount.font = .monospacedDigitSystemFont(ofSize:max(11*scale,fontSize-2*scale),weight:.regular)
+        countFont = .monospacedDigitSystemFont(ofSize:max(11*scale,fontSize-2*scale),weight:.regular)
     }
     private var buttonHeight:CGFloat {max(28*scale,actionButtons.map {$0.intrinsicContentSize.height}.max() ?? 0)}
     private var usesCustomAspect:Bool {preferences.bool("bubbleAspectEnabled") && kind != "progressToast" && !kind.hasPrefix("quota") && questionModels.isEmpty}
     private var aspectWidth:CGFloat {sqrt(320*240*preferences.number("bubbleAspectRatio"))*scale}
-    private var spinnerWidth:CGFloat {headingSpinner.isHidden ? 0 : InlineStatusLayout.brailleFieldSize(font:title.font!).width+6*scale}
+    private var spinnerWidth:CGFloat {headingSpinner.isHidden ? 0 : InlineStatusLayout.brailleFieldSize(font:title.font).width+6*scale}
     private func headingPrefixWidth(spinnerWidth:CGFloat) -> CGFloat {
         headingActivity == nil ? 0 : spinnerWidth+headingIcon.layoutSize.width+6*scale
     }
@@ -404,7 +396,7 @@ final class Bubble {
             let font = NSFont.systemFont(ofSize:preferences.number("messageFontSize")*scale)
             let detailWidth = (currentBody as NSString).size(withAttributes:[.font:font]).width+52*scale
             let elapsedWidth = taskStartedAt == nil ? 0 : elapsedGroupWidth+10*scale
-            let titleWidth = (plainHeading as NSString).size(withAttributes:[.font:title.font!]).width+64*scale+headingPrefixWidth(spinnerWidth:spinnerWidth)+elapsedWidth
+            let titleWidth = (plainHeading as NSString).size(withAttributes:[.font:title.font]).width+64*scale+headingPrefixWidth(spinnerWidth:spinnerWidth)+elapsedWidth
             return min(360*scale,max(280*scale,titleWidth,detailWidth))
         }
         let gap = 8*scale
@@ -412,7 +404,7 @@ final class Bubble {
             .filter {!$0.isHidden}.map {$0.intrinsicContentSize.width}.max() ?? 0
         if !previousCard.isHidden {
             let count = max(cards.count,Int(preferences.number("bubbleCardLimit")))
-            let countWidth = ("\(count) / \(count)" as NSString).size(withAttributes:[.font:cardCount.font!]).width.rounded(.up)
+            let countWidth = ("\(count) / \(count)" as NSString).size(withAttributes:[.font:countFont]).width.rounded(.up)
             column = max(column,2*(buttonHeight+gap)+countWidth)
         }
         let questionWidth = previousQuestion.isHidden ? 0 : 32*scale+2*gap+3*([previousQuestion!,skipQuestion!,details!].map {$0.intrinsicContentSize.width}.max() ?? 0)
@@ -438,6 +430,8 @@ final class Bubble {
         layout(bodyHeight:layoutBodyHeight)
     }
 
+    private func slot(_ action: BubbleAction) -> some View { BubbleActionControl(action:action) }
+
     private func slot(_ view: NSView) -> some View {
         FlexibleNativeControl(view: view).id(ObjectIdentifier(view))
     }
@@ -447,16 +441,16 @@ final class Bubble {
             if !closeButtonOnRight { closeSlot }
             if headingActivity != nil {
                 if !headingSpinner.isHidden {
-                    slot(headingSpinner).frame(width: spinnerWidth, height: firstHeadingLineHeight)
+                    ProgressLabelText(label:headingSpinner).frame(width: spinnerWidth, height: firstHeadingLineHeight)
                 }
-                slot(headingIcon).frame(width: headingIcon.layoutSize.width, height: firstHeadingLineHeight)
+                ActivitySymbolImage(model:headingIcon).frame(width: headingIcon.layoutSize.width, height: firstHeadingLineHeight)
                     .padding(.trailing, 6 * scale)
             }
-            slot(title).frame(maxWidth: .infinity).frame(height: headingHeight)
+            ProgressLabelText(label:title, lineLimit:truncatesHeading ? 1 : nil).frame(maxWidth: .infinity).frame(height: headingHeight)
             if taskStartedAt != nil {
                 HStack(spacing: 3 * scale) {
-                    slot(elapsedIcon).frame(width: 13 * scale, height: 13 * scale)
-                    slot(elapsedLabel).frame(width: elapsedLabel.fittingSize.width, height: elapsedLabel.intrinsicContentSize.height)
+                    ProgressWatch(label:elapsedLabel).frame(width: 13 * scale, height: 13 * scale)
+                    ProgressLabelText(label:elapsedLabel).frame(width:elapsedLabel.fittingWidth)
                 }.frame(width: elapsedLayoutWidth, height: firstHeadingLineHeight).padding(.leading, 10 * scale)
             }
             if closeButtonOnRight { closeSlot }
@@ -464,12 +458,12 @@ final class Bubble {
     }
 
     private var firstHeadingLineHeight: CGFloat {
-        let font = title.font!
+        let font = title.font
         return ceil(font.ascender - font.descender + font.leading) + 4
     }
 
     private var closeSlot: some View {
-        slot(closeButton).frame(width: 24 * scale, height: 24 * scale)
+        PetCloseButton(size:13*scale) { [weak self] in self?.hide(); self?.onClose() }.frame(width: 24 * scale, height: 24 * scale)
             .frame(width: closeButtonSlotWidth, height: firstHeadingLineHeight, alignment: closeButtonOnRight ? .trailing : .leading)
     }
 
@@ -493,7 +487,7 @@ final class Bubble {
             HStack(spacing: 8 * scale) {
                 if !previousCard.isHidden {
                     slot(previousCard).frame(width: buttonHeight)
-                    slot(cardCount).frame(height: cardCount.intrinsicContentSize.height)
+                    Text(cardCount).font(Font(countFont)).foregroundStyle(.secondary).fixedSize()
                     slot(nextCard).frame(width: buttonHeight)
                 }
             }.frame(maxWidth: .infinity)
@@ -513,9 +507,9 @@ final class Bubble {
         if !questionModels.isEmpty {window.minSize = NSSize(width:min(minimumLayoutWidth,placementArea?.width ?? minimumLayoutWidth),height:220*scale)}
         elapsedLayoutWidth = taskStartedAt == nil ? 0 : elapsedGroupWidth
         let headingWidth = max(1,w-headingReservedWidth-headingPrefixWidth(spinnerWidth:spinnerWidth))
-        let font = title.font!
+        let font = title.font
         let firstLineHeight = (font.ascender-font.descender+font.leading).rounded(.up)+4
-        headingHeight = max(firstLineHeight,title.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:headingWidth,height:CGFloat.greatestFiniteMagnitude)).height.rounded(.up))
+        headingHeight = max(firstLineHeight,truncatesHeading ? firstLineHeight : ceil((plainHeading as NSString).boundingRect(with:NSSize(width:headingWidth,height:10000),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:font]).height))
         let buttonHeight = self.buttonHeight, gap = 8*scale
         let codexInNavigation = pendingAttention && !codexButton.isHidden
         let hasActionRow = !details.isHidden || !retryButton.isHidden || (!codexButton.isHidden && !codexInNavigation)
@@ -528,7 +522,7 @@ final class Bubble {
         let rawControlsFooter = actionsHeight+navigationHeight+approvalHeight
         let controlsFooter = rawControlsFooter-(workspaceAttached && rawControlsFooter > 0 ? gap-4*scale : 0)
         // 关闭、标题首行与计时同一行；标题按剩余宽度换行，不缩字或截断。
-        let progressFont = taskProgress.font ?? .systemFont(ofSize:11*scale)
+        let progressFont = taskProgress.font
         let progressIconSize = taskProgressIcon.layoutSize
         let progressIconSide = progressIconSize.height
         let progressLineHeight = max(progressIconSide,ceil(progressFont.ascender-progressFont.descender+progressFont.leading)+2)
@@ -550,8 +544,8 @@ final class Bubble {
             header.padding(.horizontal, margin).frame(height: headingHeight)
             if progressHeight > 0 {
                 HStack(spacing: 6 * scale) {
-                    slot(taskProgressIcon).frame(width: progressIconSize.width, height: progressIconSide)
-                    slot(taskProgress)
+                    ActivitySymbolImage(model:taskProgressIcon).frame(width: progressIconSize.width, height: progressIconSide)
+                    MarqueeText(model:taskProgress)
                 }.frame(height: progressLineHeight).padding(.top, 4 * scale)
                     .padding(.horizontal, targetBodyLayout.inset)
             }
@@ -582,7 +576,7 @@ final class Bubble {
                         .padding(.top, workspaceAttached && approvalHeight == 0 && !hasActionRow ? 4 * scale : navigationGap)
                 }
             }.padding(.horizontal, margin)
-        }.padding(.top, margin).padding(.bottom, bottomMargin))
+        }.padding(.top, margin).padding(.bottom, bottomMargin).modifier(PetAccentTint()))
         if !taskProgress.isHidden { taskProgress.start() }
         motion.resize(to:NSSize(width:w,height:h))
         window.refreshContentCursor()
@@ -626,10 +620,8 @@ final class Bubble {
         if !visible || kind == "interaction" && !isBrowsingCards {placement = nil; placementSide = nil}
         let same = self.kind == kind && scroll.documentView === text
         self.kind = kind; self.scale = scale; displayedFailure = failure
-        closeButton.image = NSImage(systemSymbolName:"xmark",accessibilityDescription:L10n.text(.tasks,"bubble.render.accessibilityDescription"))?.withSymbolConfiguration(.init(pointSize:13*scale,weight:.regular))
         if kind != "progressToast" {motion.originXForWidth = nil}
         self.headingActivity = kind == "progressToast" ? headingActivity : attentionAction ? .waiting(approval:timing?.status == "waitingForApproval" || approval != nil) : nil
-        headingIcon.isHidden = self.headingActivity == nil
         // 盲文表示整轮仍在执行，单个工具的结束状态留给操作图标与结果角标。
         headingSpinner.isHidden = kind != "progressToast" || self.headingActivity == nil || self.headingActivity?.kind == .attention || timing?.finished != nil
         headingIcon.update(self.headingActivity,pointSize:max(16,preferences.number("messageFontSize"))*scale)
@@ -647,8 +639,6 @@ final class Bubble {
         previousQuestion.isHidden = true; skipQuestion.isHidden = true
         window.allowsInput = kind == "task" || approval != nil || (!questions.isEmpty && onQuestionSubmit != nil)
         approvalReject.isHidden = approval == nil; approvalAllow.isHidden = approval == nil
-        approvalReject.keyEquivalent = ""
-        approvalAllow.keyEquivalent = ""
         approvalReject.isEnabled = approval?.ready == true && approval?.request.canReject == true
         approvalAllow.isEnabled = approval?.ready == true && approval?.request.canAllow == true
         approvalAllow.title = approval?.request.allowTitle ?? L10n.text(.tasks,"bubble.button.3")
@@ -669,9 +659,8 @@ final class Bubble {
         }
         text.setHoverHelp(isToast && !body.isEmpty ? body : nil) { [weak text] in text?.hasTruncatedText == true }
         title.font = .systemFont(ofSize:preferences.number("messageFontSize")*scale,weight:.semibold)
-        title.maximumNumberOfLines = isToast ? 1 : 0
-        title.lineBreakMode = isToast ? .byTruncatingTail : .byWordWrapping
-        title.setHoverHelp(isToast ? heading : nil) { [weak title] in title?.hasTruncatedText == true }
+        truncatesHeading = isToast
+        title.anchor.setHoverHelp(isToast ? heading : nil) { [weak title] in title?.hasTruncatedText == true }
         setHeading(heading, animated: message.animateHeading && timing?.finished == nil)
         refreshWorkspace(relayout:false)
         let bodyFont = NSFont.systemFont(ofSize:preferences.number("messageFontSize")*scale)
@@ -701,7 +690,7 @@ final class Bubble {
                 skipQuestion.title = questions.first?.skipsWholeForm == true ? "跳过问卷" : L10n.text(.tasks,"bubble.button.6")
                 previousQuestion.isHidden = false; skipQuestion.isHidden = false
                 previousQuestion.isEnabled = questionForm?.canGoBack == true; skipQuestion.isEnabled = questionForm?.canSkip == true
-                questionForm?.onSubmit = { [weak self] in self?.details.performClick(nil) }
+                questionForm?.onSubmit = { [weak self] in self?.details.perform() }
                 details.title = submittingQuestion ? L10n.text(.tasks,"bubble.title") : questionForm?.actionTitle ?? L10n.text(.tasks,"bubble.render.heading.2"); details.emphasize(); details.isHidden = false; details.isEnabled = !submittingQuestion && questionForm?.canAdvance == true
                 codexButton.emphasize(false)
             }
@@ -798,10 +787,10 @@ final class Bubble {
         headingTimer = timer; RunLoop.main.add(timer, forMode: .common)
     }
     private func renderAnimatedHeading() {
-        let font = title.font ?? .systemFont(ofSize:13,weight:.semibold)
+        let font = title.font
         let elapsed = ProcessInfo.processInfo.systemUptime-headingStarted
         let sweep = ProgressTextEffects.sweepTick(elapsed:elapsed)
-        let appearanceName = title.effectiveAppearance.name.rawValue
+        let appearanceName = window.effectiveAppearance.name.rawValue
         let hasActivity = headingActivity != nil
         let signature = "\(plainHeading)\u{0}\(headingPhase)\u{0}\(sweep)\u{0}\(hasActivity)\u{0}\(font.fontName)\u{0}\(font.pointSize)\u{0}\(appearanceName)"
         guard signature != renderedHeadingSignature else {return}
@@ -812,10 +801,10 @@ final class Bubble {
             let titleKey = "\(plainHeading)|\(sweep)|\(font.fontName)|\(font.pointSize)|\(appearanceName)"
             let oldTitleKey = previousTitleOnly.count == 7 ? "\(previousTitleOnly[0])|\(previousTitleOnly[2])|\(previousTitleOnly[4])|\(previousTitleOnly[5])|\(previousTitleOnly[6])" : ""
             if titleKey != oldTitleKey || previousTitleOnly.count != 7 || previousTitleOnly[3] != "true" {
-                title.attributedStringValue = ProgressTextEffects.title(plainHeading,font:font,appearance:title.effectiveAppearance,elapsed:elapsed)
+                title.attributedStringValue = ProgressTextEffects.title(plainHeading,font:font,appearance:window.effectiveAppearance,elapsed:elapsed)
             }
         } else {
-            title.attributedStringValue = ProgressTextEffects.heading(plainHeading,font:font,appearance:title.effectiveAppearance,elapsed:elapsed,frame:InlineStatusLayout.brailleFrames[headingPhase])
+            title.attributedStringValue = ProgressTextEffects.heading(plainHeading,font:font,appearance:window.effectiveAppearance,elapsed:elapsed,frame:InlineStatusLayout.brailleFrames[headingPhase])
         }
         renderedHeadingSignature = signature
     }
@@ -825,7 +814,6 @@ final class Bubble {
         elapsedTimer?.invalidate(); elapsedTimer = nil
         taskStartedAt = start; timedTaskKey = key; taskFinishedAt = finished
         setElapsedColor(finished == nil ? nil : status)
-        elapsedIcon.isHidden = start == nil; elapsedLabel.isHidden = start == nil
         guard start != nil else {return}
         refreshElapsed()
         guard finished == nil else {return}
@@ -858,11 +846,10 @@ final class Bubble {
         let wasHidden = taskProgress.isHidden
         taskProgress.font = .systemFont(ofSize:11*scale*preferences.number("messageFontSize")/13)
         taskProgress.stringValue = activity?.line ?? ""
-        taskProgress.setHoverHelp(activity?.text) { [weak taskProgress] in taskProgress?.textOverflows == true }
+        taskProgress.anchor.setHoverHelp(activity?.text) { [weak taskProgress] in taskProgress?.textOverflows == true }
         taskProgress.isHidden = taskProgress.stringValue.isEmpty
-        taskProgressIcon.isHidden = taskProgress.isHidden
         let previousIconSize = taskProgressIcon.layoutSize
-        taskProgressIcon.update(activity,pointSize:max(15*scale,taskProgress.font!.pointSize*15/11))
+        taskProgressIcon.update(activity,pointSize:max(15*scale,taskProgress.font.pointSize*15/11))
         TaskActivityAppearance.apply(activity,icon:taskProgressIcon,text:taskProgress,visible:visible && !taskProgress.isHidden)
         if recordPresentation,visible,let monitor = TerminalMonitor.active {
             let shown = headingActivity ?? activity
@@ -888,18 +875,17 @@ final class Bubble {
     }
     private var elapsedGroupWidth: CGFloat {
         elapsedLabel.font = .monospacedDigitSystemFont(ofSize:11*scale,weight:.medium)
-        elapsedLabel.maximumNumberOfLines = 1; elapsedLabel.usesSingleLineMode = true
-        return elapsedLabel.fittingSize.width+16*scale
+        return elapsedLabel.fittingWidth+16*scale
     }
     private func setElapsedColor(_ status: String?) {
         let color = taskFinishedAt == nil ? NSColor.labelColor : status == "completed" ? StatusTextColor.green : ["failed","interrupted","cancelled","canceled"].contains(status ?? "") ? StatusTextColor.red : StatusTextColor.secondary
-        elapsedIcon.contentTintColor = color; elapsedLabel.textColor = color
+        elapsedLabel.textColor = color
     }
     private func refreshElapsed() {
         guard let start = taskStartedAt else {return}
         let value = TaskTiming.elapsed(start:start,end:taskFinishedAt ?? Date())
         if elapsedLabel.stringValue != value {
-            elapsedLabel.stringValue = value; elapsedLabel.setAccessibilityLabel(L10n.text(.tasks,"bubble.refreshElapsed.text")+value)
+            elapsedLabel.stringValue = value; elapsedLabel.anchor.setAccessibilityLabel(L10n.text(.tasks,"bubble.refreshElapsed.text")+value)
         }
         if visible && abs(elapsedGroupWidth-elapsedLayoutWidth) > 0.5 {layout(bodyHeight:layoutBodyHeight)}
     }
@@ -1020,10 +1006,10 @@ final class Bubble {
         surface.rootView = AnyView(EmptyView())
         scroll.documentView = nil; taskList = nil
         text.releaseRenderedContent(); text.hoverHelp = nil
-        currentBody = ""; plainHeading = ""; renderedHeadingSignature = ""; title.stringValue = ""; title.hoverHelp = nil
-        headingActivity = nil; headingSpinner.stringValue = ""; headingSpinner.isHidden = true; headingIcon.update(nil,pointSize:16*scale); headingIcon.isHidden = true; TaskActivityAppearance.stop(headingIcon)
+        currentBody = ""; plainHeading = ""; renderedHeadingSignature = ""; title.stringValue = ""; title.anchor.hoverHelp = nil
+        headingActivity = nil; headingSpinner.stringValue = ""; headingSpinner.isHidden = true; headingIcon.update(nil,pointSize:16*scale); TaskActivityAppearance.stop(headingIcon)
         refreshStandalone = nil; renderedCardID = nil
-        TaskActivityAppearance.stop(taskProgressIcon); taskProgressIcon.update(nil,pointSize:15*scale); displayedFailure = nil; taskProgress.stop(); taskProgress.stringValue = ""; taskProgress.hoverHelp = nil; taskProgress.isHidden = true; taskProgressIcon.isHidden = true; progressTaskKey = nil; activityTiming = nil
+        TaskActivityAppearance.stop(taskProgressIcon); taskProgressIcon.update(nil,pointSize:15*scale); displayedFailure = nil; taskProgress.stop(); taskProgress.stringValue = ""; taskProgress.anchor.hoverHelp = nil; taskProgress.isHidden = true; progressTaskKey = nil; activityTiming = nil
         questionForm = nil; questionModels.removeAll(); questionSize = nil; questionTaskKey = nil
         onQuestionSubmit = nil; onQuestionsSkipped = nil; approval = nil; pendingAttention = false
         onDetails = {}; onCodex = {CodexConnection.openDesktop()}; retryButton.callback = {}

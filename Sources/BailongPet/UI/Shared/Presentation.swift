@@ -47,19 +47,6 @@ struct TaskAttention {
     }
 }
 
-extension NSAlert {
-    func setScrollableDetail(_ value:String,size:NSSize) {
-        let scroll = GutterScrollView(frame:NSRect(origin:.zero,size:size))
-        scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        let text = AppTextView(frame:scroll.contentView.bounds)
-        text.isEditable = false; text.isSelectable = true
-        text.isHorizontallyResizable = false; text.isVerticallyResizable = true
-        text.autoresizingMask = [.width]; text.textContainer?.widthTracksTextView = true
-        text.font = .monospacedSystemFont(ofSize:11,weight:.regular); text.string = value
-        scroll.documentView = text; accessoryView = MessageTextBoxSurface(scroll:scroll)
-    }
-}
-
 struct AppFailure {
     let title: String, message: String, detail: String
     var openDesktop = false
@@ -75,12 +62,8 @@ struct AppFailure {
     }
 
     func showDetails() {
-        let alert = NSAlert(); alert.messageText = title; alert.informativeText = message
-        alert.setScrollableDetail(detail,size:NSSize(width:480,height:180))
-        alert.addButton(withTitle:L10n.text(.tasks,"presentation.showDetails.button")); alert.addButton(withTitle:L10n.text(.tasks,"presentation.showDetails.button.2"))
-        alert.applyAccent(primary:1,keyboardDefault:1)
-        CopyFeedback.attach(to:alert.buttons[1]) {self.detail}
-        alert.runModal()
+        PetDialog(title, message:message, buttons:[L10n.text(.tasks,"presentation.showDetails.button"),L10n.text(.tasks,"presentation.showDetails.button.2")],
+                  primary:1,cancel:0,detail:detail,copyDetail:true).runModal()
     }
 }
 

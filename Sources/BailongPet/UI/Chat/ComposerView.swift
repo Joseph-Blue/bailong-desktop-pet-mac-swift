@@ -77,8 +77,7 @@ struct ComposerView: View {
     let inherited: ChatReadOnlyModelField
     let conversationPicker: ConversationPicker
     let workspace: WorkspaceStatusView
-    let closeControl: BubbleCloseButton
-    let newMenu: ActionButton
+    let close: () -> Void, newDefault: () -> Void, newHere: () -> Void, newElsewhere: () -> Void
     let chooseMode: (ConversationKind) -> Void
     let restore: () -> Void
     let retry: () -> Void
@@ -104,8 +103,12 @@ struct ComposerView: View {
                                font: .systemFont(ofSize: display.fontSize)).fixedSize()
                 HStack(spacing:6) {
                     Text(text("chatWindow.column")).font(.system(size:12)).foregroundStyle(.secondary).fixedSize()
-                    let preferredWidth = min(240, max(100, conversationPicker.intrinsicContentSize.width))
-                    NativeControl(view:conversationPicker).frame(minWidth:100, idealWidth:preferredWidth, maxWidth:preferredWidth)
+                    let title = state.conversation?.title ?? text("composer.refresh.heading")
+                    Button(action:conversationPicker.open) {
+                        HStack(spacing:4) { Text(title).lineLimit(1).truncationMode(.middle); Image(systemName:"chevron.down") }
+                    }.frame(maxWidth:240,alignment:.leading).help(title)
+                        .background(FlexibleNativeControl(view:conversationPicker.anchor).allowsHitTesting(false))
+                        .accessibilityLabel(text("conversationPicker.text")).accessibilityValue(title)
                 }
             }
             FlexibleNativeControl(view:workspace).fixedSize(horizontal:false,vertical:true)
@@ -141,7 +144,14 @@ struct ComposerView: View {
                         Text(ChatInputState.jumpToCodexTitle)
                     }
                 }.disabled(state.conversation?.threadID == nil)
-                if state.kind != .project { NativeControl(view:newMenu).fixedSize() }
+                if state.kind != .project {
+                    Menu(text("chatWindow.toolbar.label.2")) {
+                        Button(text("composer.defaultItem"), action:newDefault)
+                        Button(text("composer.same"), action:newHere)
+                        Button(text(state.conversation?.threadID == nil && state.conversation?.turns.isEmpty == true ? "composer.refresh.heading.2" : "composer.refresh.heading.3"), action:newElsewhere)
+                            .disabled(!state.canEdit)
+                    }.fixedSize().disabled(state.runningTitle != nil || state.readOnly)
+                }
                 if state.ownsRunningTask || state.desktopPreparing {
                     Button(text(state.desktopPreparing ? "chatWindow.refresh.heading" : state.stopping ? "chatWindow.refresh.heading.2" : "chatWindow.button.2"),action:stop)
                         .disabled(state.stopping)
@@ -157,13 +167,13 @@ struct ComposerView: View {
         }.font(.system(size:display.fontSize)).padding(16)
         .frame(width:display.width,alignment:.leading).fixedSize(horizontal:false,vertical:true).modifier(PetAccentTint())
     }
-    private var closeButton: some View { NativeControl(view:closeControl).frame(width:24,height:24) }
+    private var closeButton: some View { PetCloseButton(action:close).frame(width:24,height:24) }
     @ViewBuilder private var modelRow: some View {
         if state.kind != .project || state.conversation != nil {
             HStack(spacing:8) {
                 Text(text("composer.modelRow")).font(.system(size:12)).foregroundStyle(.secondary)
-                if state.kind == .project { NativeControl(view:inherited).frame(width:display.modelWidth) }
-                else { NativeControl(view:model).frame(width:display.modelWidth) }
+                if state.kind == .project { ModelSummaryControl(model:inherited).frame(width:display.modelWidth) }
+                else { ModelSummaryControl(model:model,open:model.openChoices).frame(width:display.modelWidth) }
                 if state.showsModelRetry {
                     Button(text("chatController.reportHistoryReadFailure.actionTitle"),action:retry).disabled(state.sending)
                 }

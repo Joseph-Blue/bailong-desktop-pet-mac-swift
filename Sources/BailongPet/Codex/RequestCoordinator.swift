@@ -2,7 +2,7 @@ import AppKit
 
 final class RequestCoordinator {
     private unowned let chat:ChatController
-    private(set) var alert:NSAlert?
+    private(set) var alert:PetDialog?
     private var rejectCurrent:(() -> Void)?
     private var requests = [(Any,String,[String:Any],String?)]()
     init(chat:ChatController) {self.chat = chat}
@@ -50,18 +50,15 @@ final class RequestCoordinator {
         rejectCurrent = { [weak self] in self?.chat.connection.reply(id,["decision":"decline"]) }
         self.chat.running?.1.status = "waitingForApproval"; self.chat.persist()
         let owner = self.chat.running?.1
-        let a = NSAlert(); alert = a; a.messageText = self.chat.pet.preferences.statusLine("taskApprovalTemplate")
-        a.informativeText = p["reason"] as? String ?? L10n.text(.tasks,"requestCoordinator.nextRequest.text")
-        let details = AppTextView(frame:NSRect(x:0,y:0,width:520,height:180)); details.isEditable = false; details.isSelectable = true
-        details.string = String(data:(try? JSONSerialization.data(withJSONObject:p,options:.prettyPrinted)) ?? Data(),encoding:.utf8) ?? ""
-        details.isVerticallyResizable = true; details.isHorizontallyResizable = false
-        details.textContainer?.widthTracksTextView = true
-        let scroll = GutterScrollView(frame:details.frame); scroll.documentView = details; scroll.hasVerticalScroller = true; a.accessoryView = scroll
-        a.addButton(withTitle:L10n.text(.tasks,"requestCoordinator.nextRequest.button")); a.addButton(withTitle:L10n.text(.tasks,"requestCoordinator.nextRequest.button.2")); a.buttons[0].keyEquivalent = "\r"; a.buttons[1].keyEquivalent = ""
+        let detail = String(decoding: (try? JSONSerialization.data(withJSONObject:p,options:.prettyPrinted)) ?? Data(), as: UTF8.self)
+        let a = PetDialog(self.chat.pet.preferences.statusLine("taskApprovalTemplate"),
+            message: p["reason"] as? String ?? L10n.text(.tasks,"requestCoordinator.nextRequest.text"),
+            buttons: [L10n.text(.tasks,"requestCoordinator.nextRequest.button"),L10n.text(.tasks,"requestCoordinator.nextRequest.button.2")],
+            cancel: 0, detail: detail)
+        alert = a
         NSApp.activate(ignoringOtherApps:true)
-        a.applyAccent()
         showAttention(.approval(fileChange:method == "item/fileChange/requestApproval",reason:p["reason"] as? String))
-        a.beginSheetModal(for:self.chat.approvalParent()) { [weak self] response in
+        a.present(on:self.chat.approvalParent()) { [weak self] response in
             guard let self,self.alert === a,self.chat.running?.1 === owner else {return}; self.alert = nil; self.rejectCurrent = nil; self.clearAttention()
             let allow = response == .alertSecondButtonReturn && !self.chat.cancelled && self.chat.running != nil
             if let monitor = TerminalMonitor.active,let (conversation,turn) = self.chat.running {
@@ -77,29 +74,28 @@ final class RequestCoordinator {
         guard let questionID = q["id"] as? String else {self.chat.connection.reject(id,L10n.text(.tasks,"requestCoordinator.questions.text")); nextRequest(); return}
         rejectCurrent = { [weak self] in self?.chat.connection.reply(id,["answers":answers]) }
         let owner = self.chat.running?.1
-        let a = NSAlert(); alert = a; a.messageText = q["header"] as? String ?? L10n.text(.tasks,"requestCoordinator.questions.text.2"); a.informativeText = q["question"] as? String ?? ""
-        let input: NSView
-        if q["isSecret"] as? Bool == true {input = NSSecureTextField(frame:NSRect(x:0,y:0,width:420,height:28))}
-        else if let options = q["options"] as? [[String:Any]], !options.isEmpty {
-            let combo = NSComboBox(frame:NSRect(x:0,y:0,width:420,height:28)); combo.addItems(withObjectValues:options.compactMap{$0["label"] as? String}); combo.isEditable = true; input = combo
-        } else {input = NSTextField(frame:NSRect(x:0,y:0,width:420,height:28))}
-        a.accessoryView = input; a.addButton(withTitle:L10n.text(.tasks,"requestCoordinator.questions.button")); a.addButton(withTitle:L10n.text(.tasks,"requestCoordinator.questions.button.2"))
+        let options = (q["options"] as? [[String:Any]])?.compactMap { $0["label"] as? String } ?? []
+        let entry: PetDialog.Entry = q["isSecret"] as? Bool == true ? .secure : options.isEmpty ? .text : .options(options)
+        let a = PetDialog(q["header"] as? String ?? L10n.text(.tasks,"requestCoordinator.questions.text.2"),
+            message:q["question"] as? String ?? "",
+            buttons:[L10n.text(.tasks,"requestCoordinator.questions.button"),L10n.text(.tasks,"requestCoordinator.questions.button.2")],
+            cancel:1,entry:entry)
+        alert = a
         self.chat.running?.1.status = "waitingForInput"
         if q["isSecret"] as? Bool == true {self.chat.running?.1.sensitiveQuestionNotice = self.chat.pet.preferences.sensitiveQuestionNotice}
         self.chat.persist()
         let submit: (([String:String], @escaping (Error?) -> Void) -> Void)? = q["isSecret"] as? Bool == true ? nil : { [weak self,weak a] values,completion in
             guard let self,let a,self.alert === a,let parent = a.window.sheetParent,let key = q["id"] as? String else {completion(PetFailure(message:L10n.text(.tasks,"requestCoordinator.questions.message"))); return}
-            (input as! NSTextField).stringValue = values[key] ?? ""
+            a.value = values[key] ?? ""
             parent.endSheet(a.window,returnCode:.alertFirstButtonReturn); completion(nil)
         }
         showAttention(.question(q),submit:submit); NSApp.activate(ignoringOtherApps:true)
-        a.applyAccent()
-        a.beginSheetModal(for:self.chat.approvalParent()) { [weak self] response in
+        a.present(on:self.chat.approvalParent()) { [weak self] response in
             guard let self,self.alert === a,self.chat.running?.1 === owner else {return}; self.alert = nil; self.rejectCurrent = nil
             self.clearAttention()
             guard response == .alertFirstButtonReturn && !self.chat.cancelled else {self.chat.connection.reply(id,["answers":answers]); self.chat.stop();return}
             if q["isSecret"] as? Bool == true {self.chat.running?.1.sensitiveInputNotice = self.chat.pet.preferences.sensitiveInputNotice}
-            var next = answers; next[questionID] = ["answers":[(input as! NSTextField).stringValue]]
+            var next = answers; next[questionID] = ["answers":[a.value]]
             self.questions(id,Array(questions.dropFirst()),answers:next)
         }
     }

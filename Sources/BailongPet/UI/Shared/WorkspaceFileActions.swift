@@ -83,7 +83,7 @@ enum WorkspaceFileMenu {
         if FileManager.default.fileExists(atPath:file.path) {FinderFileReveal.reveal(file)}
         else {FinderFileReveal.openDirectory(file.deletingLastPathComponent())}
     }
-    private static func copyFilePaths(_ paths:[String]) {
+    static func copyFilePaths(_ paths:[String]) {
         var seen = Set<String>()
         copyPaths(paths.filter {seen.insert($0).inserted}.joined(separator:"\n"))
     }

@@ -128,15 +128,12 @@ final class FollowLauncher {
     static func configure() {
         guard !updating else {return}
         let exists = FileManager.default.fileExists(atPath: plist.path)
-        let alert = NSAlert(); alert.messageText = L10n.text(.settings,"autostart.configure.messageText")
-        alert.informativeText = exists
-            ? statusText+L10n.text(.settings,"autostart.configure.text")
-            : L10n.text(.settings,"autostart.configure.text.2")
-        alert.addButton(withTitle: L10n.text(.conversation,"chatWindow.renameConversation.button.2"))
-        alert.addButton(withTitle: exists ? L10n.text(.settings,"autostart.configure.button.2") : L10n.text(.settings,"autostart.configure.button.3"))
-        if exists { alert.addButton(withTitle: L10n.text(.settings,"autostart.configure.button.4")) }
-        alert.applyAccent(primary:1,keyboardDefault:1)
-        let response = alert.runModal()
+        let message = exists ? statusText+L10n.text(.settings,"autostart.configure.text") : L10n.text(.settings,"autostart.configure.text.2")
+        var buttons = [L10n.text(.conversation,"chatWindow.renameConversation.button.2"),
+                       L10n.text(.settings,exists ? "autostart.configure.button.2" : "autostart.configure.button.3")]
+        if exists { buttons.append(L10n.text(.settings,"autostart.configure.button.4")) }
+        let response = PetDialog(L10n.text(.settings,"autostart.configure.messageText"),message:message,
+                                 buttons:buttons,primary:1,cancel:0).runModal()
         guard response != .alertFirstButtonReturn else { return }
         beginUpdate(enabled:response != .alertThirdButtonReturn,automatic:false)
     }

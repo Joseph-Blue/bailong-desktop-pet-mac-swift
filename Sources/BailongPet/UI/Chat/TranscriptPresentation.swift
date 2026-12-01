@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 extension NSAttributedString.Key {
     static let transcriptActions = NSAttributedString.Key("BailongTranscriptActions")
@@ -37,125 +37,100 @@ final class TranscriptActions:NSObject {
     }
 }
 
-final class TranscriptActionBar:NSView {
-    override var isFlipped:Bool {true}
-    var content:TranscriptActions {didSet {configure()}}
-    var expanded = false {didSet {configure()}}
-    var countFormat:TokenCountFormat = .full {didSet {configure()}}
-    var onToggle:(() -> Void)?
-    private let copyButton = HoverIconButton(symbol:"doc.on.doc",label:L10n.text(.diagnostics,"diagnostics.accessibilityDescription"))
-    private let codexButton = HoverIconButton(symbol:"arrow.up.forward",label:L10n.text(.tasks,"bubble.button.7"))
-    private let completion = NSTextField(wrappingLabelWithString:"")
-    private let tokenDisclosure = DisclosureControl(frame:.zero)
-    private let detail = SelectableRichText(frame:.zero)
-    private var detailWidth:CGFloat = 0
-    init(_ content:TranscriptActions) {
+/// TextKit asks the SwiftUI footer for its height before reserving its paragraph.
+final class TranscriptActionBar: NSView {
+    var content: TranscriptActions { didSet { update() } }
+    var expanded = false { didSet { update() } }
+    var countFormat: TokenCountFormat = .full { didSet { update() } }
+    var onToggle: (() -> Void)?
+    private let host = NSHostingController(rootView: AnyView(EmptyView()))
+    private var measurement: (width: CGFloat, height: CGFloat)?
+    init(_ content: TranscriptActions) {
         self.content = content
-        super.init(frame:.zero)
-        for button in [copyButton,codexButton] {
-            button.isBordered = false; button.bezelStyle = .inline
-            button.contentTintColor = .secondaryLabelColor; addSubview(button)
-        }
-        copyButton.hoverHelp = L10n.text(.diagnostics,"diagnostics.accessibilityDescription")
-        CopyFeedback.attach(to:copyButton) { [weak self] in self?.content.text }
-        codexButton.image = AppIcons.openAI; codexButton.hoverHelp = L10n.text(.tasks,"bubble.button.7")
-        codexButton.target = self; codexButton.action = #selector(openCodex)
-        tokenDisclosure.onToggle = { [weak self] in self?.toggle() }
-        for view in [completion,tokenDisclosure,detail] {addSubview(view)}
-        completion.isSelectable = true; detail.isSelectable = true
-        configure()
+        super.init(frame: .zero)
+        host.view.autoresizingMask = [.width, .height]
+        host.view.frame = bounds
+        addSubview(host.view)
+        update()
     }
-    required init?(coder:NSCoder) {fatalError()}
-    private func configure() {
-        copyButton.isHidden = !content.showsActions; codexButton.isHidden = !content.showsActions
-        copyButton.isEnabled = !content.text.isEmpty
-        completion.font = content.font
-        let text = NSMutableAttributedString(string:content.completion,attributes:[.font:content.font,.foregroundColor:NSColor.secondaryLabelColor])
-        if let ended = content.ended {text.addAttribute(.foregroundColor,value:AppAccent.foregroundColor,range:NSRange(location:0,length:(ended as NSString).length))}
-        completion.attributedStringValue = text; completion.isHidden = content.ended == nil
-        let font = NSFont.monospacedDigitSystemFont(ofSize:content.font.pointSize,weight:.regular)
-        // 汇总是一句话；只有展开后的明细使用制表位，不让“缓存命中”的列宽撑开汇总。
-        let heading = L10n.text(.conversation,"transcriptPresentation.heading")+(content.result.usage.map {TokenUsage.amount($0.total,separator:"\u{00A0}",format:countFormat)} ?? (content.result.usageError == nil ? L10n.text(.conversation,"transcriptPresentation.configure.text") : L10n.text(.conversation,"transcriptPresentation.configure.text.2")))
-        let canExpand = content.result.usage != nil || content.result.usageError != nil
-        tokenDisclosure.expandable = canExpand
-        tokenDisclosure.expanded = expanded
-        tokenDisclosure.accessibilityTitle = L10n.text(.conversation,"transcriptPresentation.configure.text.3")
-        tokenDisclosure.setInlineTitle(heading,font:font)
-        tokenDisclosure.isHidden = content.ended == nil
-        if let usage = content.result.usage {
-            let rendered = TokenUsageDetailText.render(usage,format:countFormat,font:font,color:.secondaryLabelColor)
-            detail.attributedStringValue = rendered.text
-            detailWidth = rendered.width
-        } else {
-            detail.attributedStringValue = NSAttributedString(string:content.result.usageError ?? "",attributes:[.font:font,.foregroundColor:NSColor.secondaryLabelColor])
-            detailWidth = 0
-        }
-        detail.isHidden = !expanded || !canExpand
-        needsLayout = true
+    required init?(coder: NSCoder) { fatalError() }
+    private func update() {
+        measurement = nil
+        host.rootView = AnyView(TranscriptFooter(content: content, expanded: expanded, format: countFormat,
+            toggle: { [weak self] in self?.onToggle?() }).modifier(PetAccentTint()))
     }
-    // 按控件组换行，不缩字；测量和摆放共用同一算法。
-    @discardableResult func arrange(width:CGFloat,placing:Bool = false) -> CGFloat {
-        let width = max(1,width),gap:CGFloat = 12,side = content.side
-        var x:CGFloat = 0,y:CGFloat = 0,rowHeight:CGFloat = 0,tokenOrigin:CGFloat = 0
-        @discardableResult func place(_ size:NSSize,_ apply:(NSRect) -> Void) -> NSRect {
-            let size = NSSize(width:min(width,size.width),height:size.height)
-            if x > 0 && x+size.width > width {x = 0; y += rowHeight+4; rowHeight = 0}
-            let rect = NSRect(x:x,y:y,width:size.width,height:size.height)
-            if placing {apply(rect)}
-            rowHeight = max(rowHeight,size.height); x += size.width+gap
-            return rect
-        }
-        if content.ended != nil {
-            let natural = ceil(completion.attributedStringValue.size().width)+4
-            let size = completion.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:min(width,natural),height:10000))
-            let completionSlot = place(NSSize(width:min(width,natural),height:max(content.showsActions ? side : 0,size.height))) {r in
-                completion.frame = r.insetBy(dx:0,dy:max(0,(r.height-size.height)/2))
-                // NSTextField 的文字内边距不计入正文的左侧对齐线。
-                completion.frame.origin.x -= completion.cell!.drawingRect(forBounds:completion.bounds).minX
-            }
-            let leadingInset = tokenDisclosure.textLeadingInset
-            let controlSize = tokenDisclosure.preferredSize(maxWidth:width)
-            let tokenHeight = max(side,controlSize.height)
-            // 只有同一行左侧确有空间时，才把胶囊留白放入组间距。
-            let leadingSpace = min(x,leadingInset)
-            let outset = x+controlSize.width-leadingSpace <= width ? leadingSpace : 0
-            let tokenSlot = place(NSSize(width:controlSize.width-outset,height:tokenHeight)) {rect in
-                let controlX = rect.minX-outset
-                var controlY = rect.minY+(tokenHeight-controlSize.height)/2
-                if rect.minY == completionSlot.minY {
-                    tokenDisclosure.frame = NSRect(x:controlX,y:controlY,width:controlSize.width,height:controlSize.height)
-                    controlY += InlineStatusLayout.baseline(of:completion)-(tokenDisclosure.frame.minY+tokenDisclosure.firstLineBaseline)
-                }
-                tokenDisclosure.frame = NSRect(x:controlX,y:controlY,width:controlSize.width,height:controlSize.height)
-            }
-            tokenOrigin = tokenSlot.minX-outset+leadingInset
-        }
-        if content.showsActions {
-            let actionsWidth = side*2+8
-            if x > 0 && x+actionsWidth > width {x = 0; y += rowHeight+4; rowHeight = 0}
-            x = max(x,width-actionsWidth)
-            let actionsSlot = place(NSSize(width:actionsWidth,height:side)) {r in
-                copyButton.frame = NSRect(x:r.minX,y:r.minY,width:side,height:side)
-                codexButton.frame = NSRect(x:r.minX+side+8,y:r.minY,width:side,height:side)
-            }
-            if placing,content.ended != nil,actionsSlot.minY == 0 {
-                InlineStatusLayout.align(copyButton,to:completion,side:side)
-                InlineStatusLayout.align(codexButton,to:completion,side:side)
-            }
-        }
-        var height = y+rowHeight
-        if !detail.isHidden {
-            let detailX = width-tokenOrigin >= detailWidth ? tokenOrigin : 0
-            let availableWidth = max(1,width-detailX)
-            let h = detail.height(for:availableWidth)
-            if placing {detail.frame = NSRect(x:detailX,y:height+4,width:availableWidth,height:h)}
-            height += h+4+max(4,content.font.pointSize/2)
-        }
+    func arrange(width: CGFloat) -> CGFloat {
+        if let measurement, measurement.width == width { return measurement.height }
+        let height = ceil(host.sizeThatFits(in: CGSize(width: max(1,width),height: 10000)).height)
+        measurement = (width,height)
         return height
     }
-    override func layout() {super.layout(); arrange(width:bounds.width,placing:true)}
-    @objc private func openCodex() {CodexConnection.openConversation(content.threadID)}
-    @objc private func toggle() {onToggle?()}
+}
+
+private struct TranscriptFooter: View {
+    let content: TranscriptActions
+    let expanded: Bool
+    let format: TokenCountFormat
+    let toggle: () -> Void
+    private var font: NSFont { .monospacedDigitSystemFont(ofSize:content.font.pointSize,weight:.regular) }
+    private var canExpand: Bool { content.result.usage != nil || content.result.usageError != nil }
+
+    @ViewBuilder private var status: some View {
+        if let ended = content.ended {
+            let suffix = String(content.completion.dropFirst(ended.count))
+            (Text(ended).foregroundColor(Color(nsColor:AppAccent.foregroundColor)) + Text(suffix).foregroundColor(.secondary))
+                .font(Font(content.font)).textSelection(.enabled)
+        }
+    }
+    @ViewBuilder private var tokens: some View {
+        if content.ended != nil {
+            let amount = content.result.usage.map { TokenUsage.amount($0.total,separator:" ",format:format) }
+            let value = amount ?? L10n.text(.conversation,content.result.usageError == nil ? "transcriptPresentation.configure.text" : "transcriptPresentation.configure.text.2")
+            let title = L10n.text(.conversation,"transcriptPresentation.heading") + value
+            if canExpand {
+                InlineDisclosure(title:title,font:font,expanded:expanded,
+                    accessibilityTitle:L10n.text(.conversation,"transcriptPresentation.configure.text.3"),toggle:toggle)
+            } else { Text(title).font(Font(font)) }
+        }
+    }
+    @ViewBuilder private var actions: some View {
+        if content.showsActions {
+            let copy = L10n.text(.diagnostics,"diagnostics.accessibilityDescription")
+            HStack(spacing:8) {
+                ReportCopyButton(title:copy,value:{ content.text },didCopy:{ _ in })
+                    .labelStyle(.iconOnly).disabled(content.text.isEmpty).help(copy)
+                    .frame(width:content.side,height:content.side)
+                let open = L10n.text(.tasks,"bubble.button.7")
+                Button { CodexConnection.openConversation(content.threadID) } label: {
+                    Group {
+                        if let icon = AppIcons.openAI { Image(nsImage:icon).resizable().scaledToFit() }
+                        else { Image(systemName:"arrow.up.forward") }
+                    }.frame(width:font.pointSize,height:font.pointSize)
+                }.accessibilityLabel(open).help(open).frame(width:content.side,height:content.side)
+            }.buttonStyle(.borderless)
+        }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:4) {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:12) { status.fixedSize(); tokens.fixedSize(); Spacer(minLength:0); actions }
+                VStack(alignment:.leading,spacing:4) {
+                    HStack(spacing:12) { status.fixedSize(); tokens.fixedSize() }
+                    if content.showsActions { actions.frame(maxWidth:.infinity,alignment:.trailing) }
+                }
+                VStack(alignment:.leading,spacing:4) {
+                    status
+                    tokens
+                    if content.showsActions { actions.frame(maxWidth:.infinity,alignment:.trailing) }
+                }
+            }
+            if expanded && canExpand {
+                let detail = content.result.usage.map { TokenUsageDetailText.render($0,format:format,font:font,color:.secondaryLabelColor).text }
+                    ?? NSAttributedString(string:content.result.usageError ?? "",attributes:[.font:font,.foregroundColor:NSColor.secondaryLabelColor])
+                SelectableTextBlock(value:detail).padding(.bottom,max(4,font.pointSize/2))
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
 }
 
 enum TranscriptIcon {

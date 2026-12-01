@@ -52,6 +52,7 @@ final class HistorySidebarState: ObservableObject {
     @Published var selection: String?
     @Published var query = ""
     @Published var readOnly = false
+    @Published var canDelete = false
 }
 
 struct HistorySidebar: View {
@@ -87,5 +88,35 @@ struct HistorySidebar: View {
         .accessibilityLabel(state.query.isEmpty ? L10n.text(.conversation, "chatWindow.text")
                             : L10n.format(.conversation, "chatWindow.refreshList.text", String(state.rows.count)))
         .modifier(PetAccentTint())
+    }
+}
+
+struct HistoryWindowContent: View {
+    let sidebar: HistorySidebar, detail: HistoryDetailView
+    @ObservedObject var state: HistorySidebarState
+    let search: NSSearchField
+    let newChat: () -> Void, chooseFolder: () -> Void, openCodex: () -> Void, reveal: () -> Void, delete: () -> Void
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar.navigationSplitViewColumnWidth(min:180,ideal:240,max:340)
+        } detail: {
+            detail.frame(minWidth:520)
+                .toolbar {
+                    ToolbarItemGroup(placement:.primaryAction) {
+                        Button(action:newChat) { Label(L10n.text(.conversation,"chatWindow.toolbar.label.2"),systemImage:"square.and.pencil") }
+                        Button(action:chooseFolder) { Label(L10n.text(.conversation,"chatWindow.toolbar.label.3"),systemImage:"folder") }
+                        Button(action:openCodex) {
+                            Label { Text(ChatInputState.jumpToCodexTitle) } icon: { if let image = AppIcons.openAI { Image(nsImage:image) } }
+                        }
+                        Button(action:reveal) {
+                            Label { Text(L10n.text(.conversation,"chatWindow.toolbar.label.5")) } icon: { Image(nsImage:AppIcons.finder) }
+                        }
+                        Button(action:delete) { Label(L10n.text(.conversation,"chatWindow.toolbar.label.4"),systemImage:"trash") }
+                            .disabled(state.readOnly || !state.canDelete)
+                        NativeControl(view:search).frame(width:220)
+                    }
+                }
+        }.modifier(PetAccentTint())
     }
 }

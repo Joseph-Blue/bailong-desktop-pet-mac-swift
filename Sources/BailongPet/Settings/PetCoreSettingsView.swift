@@ -8,20 +8,15 @@ final class PetCoreMonitor: ObservableObject {
 
 struct PetCoreSettingsView: View {
     @ObservedObject private var monitor = PetCoreMonitor.shared
+    @StateObject private var hooks: ProjectHooks = {
+        let hooks = ProjectHooks(binary: PetCoreSessions.binary, installer: PetCoreSessions.installer)
+        hooks.codexExecutable = CodexConnection.executable
+        return hooks
+    }()
     var body: some View {
         SettingsField(title:"核心连接",detail:monitor.status) {
             Button("重新连接") {monitor.retry()}
         }
-        HookControls().frame(minHeight:32)
-    }
-
-    private struct HookControls: NSViewRepresentable {
-        func makeNSView(context: Context) -> ProjectHooksView {
-            let view = ProjectHooksView(binary:PetCoreSessions.binary,installer:PetCoreSessions.installer)
-            view.codexExecutable = CodexConnection.executable
-            view.restore()
-            return view
-        }
-        func updateNSView(_ nsView: ProjectHooksView, context: Context) {}
+        ProjectHooksView(hooks: hooks).onAppear { hooks.restore() }
     }
 }

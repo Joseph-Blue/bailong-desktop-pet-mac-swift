@@ -66,7 +66,11 @@ enum PetMenu {
         menu.addItem(MenuAction(L10n.text(.app,"menu.namesAndDialogue"),symbol:"person.text.rectangle") { [weak pet] in pet?.showSettings(section:.identity) })
         menu.addItem(MenuAction(L10n.text(.app,"application.settings"),symbol:"gearshape") { [weak pet] in pet?.showSettings() })
         let tools = submenu(L10n.text(.app,"menu.toolsAndHelp"),symbol:"questionmark.circle")
-        tools.addItem(MenuAction(L10n.text(.app,"menu.taskSyncStatus"),symbol:"arrow.triangle.2.circlepath") { [weak pet] in guard let pet else{return}; let a = NSAlert(); a.messageText = L10n.text(.app,"menu.taskSyncTitle"); a.informativeText = pet.syncStatus(); a.icon = NSImage(systemSymbolName:"arrow.triangle.2.circlepath",accessibilityDescription:L10n.text(.app,"menu.taskSyncAccessibility")); a.addButton(withTitle:L10n.text(.app,"menu.gotIt")); a.applyAccent(); a.runModal() })
+        tools.addItem(MenuAction(L10n.text(.app,"menu.taskSyncStatus"),symbol:"arrow.triangle.2.circlepath") { [weak pet] in
+            guard let pet else { return }
+            PetDialog(L10n.text(.app,"menu.taskSyncTitle"), message:pet.syncStatus(),
+                      buttons:[L10n.text(.app,"menu.gotIt")],symbol:"arrow.triangle.2.circlepath").runModal()
+        })
         tools.addItem(MenuAction(L10n.text(.app,"menu.diagnostics"),symbol:"chart.xyaxis.line") { [weak pet] in pet?.showDiagnostics() })
         tools.addItem(.separator())
         tools.addItem(MenuAction(L10n.text(.app,"application.installMenuBar.menuItem"),symbol:"arrow.down.circle") {UpdateWindow.show()})

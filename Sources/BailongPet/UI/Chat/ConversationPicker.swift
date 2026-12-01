@@ -1,22 +1,11 @@
 import SwiftUI
 
-final class ConversationPicker:NSButton {
+final class ConversationPicker: NSObject {
+    let anchor = NSView()
     var conversations:() -> [Conversation] = {[]}
     var onSelect:(String) -> Void = {_ in}
     private var panel:ConversationSearchPanel?
     var isPresented:Bool {panel != nil}
-
-    init() {
-        super.init(frame:.zero)
-        title = L10n.text(.conversation,"conversationPicker.title"); bezelStyle = .rounded
-        image = NSImage(systemSymbolName:"chevron.down",accessibilityDescription:nil); imagePosition = .imageTrailing
-        target = self; action = #selector(open)
-        setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        (cell as? NSButtonCell)?.lineBreakMode = .byTruncatingMiddle
-        setAccessibilityLabel(L10n.text(.conversation,"conversationPicker.text"))
-    }
-    required init?(coder:NSCoder) {fatalError()}
-
     func close(restoreFocus:Bool = true) {
         guard let panel else {return}
         self.panel = nil
@@ -36,17 +25,17 @@ final class ConversationPicker:NSButton {
     }
     func dismissIfOutside(at point:NSPoint,window target:NSWindow?) {
         guard isPresented,!containsInteraction(at:point,window:target),
-              window?.convertToScreen(convert(bounds,to:nil)).contains(point) != true else {return}
+              anchor.window?.convertToScreen(anchor.convert(anchor.bounds,to:nil)).contains(point) != true else {return}
         close(restoreFocus:false)
     }
     @objc private func otherWindowBecameKey(_ notification:Notification) {
-        guard let next = notification.object as? NSWindow,next !== panel,next !== window else {return}
+        guard let next = notification.object as? NSWindow,next !== panel,next !== anchor.window else {return}
         dismissForDeactivation()
     }
     @objc private func dismissForDeactivation() {close(restoreFocus:false)}
-    @objc private func open() {
+    func open() {
         if isPresented {close(); return}
-        guard let parent = window else {return}
+        guard let parent = anchor.window else {return}
         let content = ConversationPickerContent(conversations:conversations())
         content.onSelect = { [weak self] key in self?.close(); self?.onSelect(key) }
         let panel = ConversationSearchPanel(content:content)
@@ -64,9 +53,9 @@ final class ConversationPicker:NSButton {
         NotificationCenter.default.addObserver(self,selector:#selector(dismissForDeactivation),name:NSApplication.didResignActiveNotification,object:NSApp)
     }
     @objc private func positionPanel() {
-        guard let panel,let parent = window,let screen = PanelPresentation.screen(for:parent) else {return}
-        let anchor = parent.convertToScreen(convert(bounds,to:nil))
-        panel.position(at:anchor,on:screen.visibleFrame)
+        guard let panel,let parent = anchor.window,let screen = PanelPresentation.screen(for:parent) else {return}
+        let rect = parent.convertToScreen(anchor.convert(anchor.bounds,to:nil))
+        panel.position(at:rect,on:screen.visibleFrame)
     }
 }
 

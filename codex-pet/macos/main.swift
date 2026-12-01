@@ -1,17 +1,94 @@
-import AppKit
+import SwiftUI
 
-final class FormButton: NSButton {
-    let actionBlock: () -> Void
-    init(_ title: String, _ block: @escaping () -> Void) {
-        actionBlock = block
-        super.init(frame: .zero)
-        self.title = title
-        bezelStyle = .rounded
-        target = self
-        action = #selector(performAction)
+// AppKit supplies GIF playback and the selectable transcript in this standalone core client.
+private struct SystemView<Content: NSView>: NSViewRepresentable {
+    let view: Content
+    func makeNSView(context: Context) -> Content { view }
+    func updateNSView(_ view: Content, context: Context) {}
+}
+
+private struct SessionPanel: View {
+    @ObservedObject var pet: Pet
+    private func answer(_ session: Session, _ id: String, _ key: String) -> Binding<String> {
+        Binding(get: { pet.cardDrafts[id]?[key] ?? "" }, set: { value in
+            guard pet.selected === session, pet.visibleCard == id else { return }
+            pet.cardDrafts[id, default: [:]][key] = value
+        })
     }
-    required init?(coder: NSCoder) { fatalError() }
-    @objc private func performAction() { actionBlock() }
+    @ViewBuilder private func form(_ card:PetCoreFrame, _ session:Session, _ id:String) -> some View {
+        let question = card["kind"] as? String == "question"
+        if question {
+            let questions = card["questions"] as? [PetCoreFrame] ?? []
+            ForEach(questions.indices,id:\.self) { index in
+                let item = questions[index]
+                if let key = item["id"] as? String {
+                    let title = item["question"] as? String ?? ""
+                    let binding = answer(session,id,key)
+                    let options = item["options"] as? [PetCoreFrame] ?? []
+                    Text(title)
+                    HStack {
+                        if options.isEmpty || item["isOther"] as? Bool == true {
+                            TextField(title,text:binding).labelsHidden()
+                        }
+                        if !options.isEmpty {
+                            Menu {
+                                ForEach(options.indices,id:\.self) { i in
+                                    if let label = options[i]["label"] as? String {
+                                        Button(label) { binding.wrappedValue = label }.help(options[i]["description"] as? String ?? label)
+                                    }
+                                }
+                            } label: {
+                                Text(binding.wrappedValue.isEmpty || item["isOther"] as? Bool == true ? "选择答案" : binding.wrappedValue)
+                            }.accessibilityLabel(title)
+                        }
+                    }
+                }
+            }
+        }
+        let allowed = card["allowed"] as? [String] ?? ["allow","deny","host"]
+        let choices = question ? [("answer","提交答案"),("cancel","跳过")] :
+            [("allow","允许这一次"),("deny","拒绝"),("host","交回 Codex"),("cancel","中断")].filter { allowed.contains($0.0) }
+        HStack {
+            ForEach(choices,id:\.0) { decision,title in
+                Button(title) { pet.respond(decision,session:session,card:card,id:id) }
+            }
+        }
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                SystemView(view:pet.image).frame(width:54,height:54).accessibilityLabel("桌宠动画")
+                Picker("会话",selection:Binding(get:{ pet.selected.map(ObjectIdentifier.init) }, set:{ id in
+                    guard let next = pet.sessions.first(where:{ ObjectIdentifier($0) == id }) else { return }
+                    pet.selected = next; pet.refresh()
+                })) {
+                    if pet.sessions.isEmpty { Text("等待会话").tag(ObjectIdentifier?.none) }
+                    ForEach(pet.sessions,id:\.selfID) { session in
+                        Text((session.cards.isEmpty ? "" : "● ") + session.title).tag(Optional(session.selfID))
+                    }
+                }.labelsHidden()
+                Button("新建会话…",action:pet.newSession)
+            }
+            ProjectHooksView(hooks:pet.projectHooks)
+            SystemView(view:pet.scroll).frame(maxWidth:.infinity,maxHeight:.infinity)
+            if let session = pet.selected, let card = session.cards.first, let id = pet.visibleCard {
+                ScrollView {
+                    VStack(alignment:.leading,spacing:6) { form(card,session,id) }.frame(maxWidth:.infinity,alignment:.leading)
+                }.frame(height:145).id(id)
+            }
+            if !pet.caption.isEmpty { Text(pet.caption).font(.callout).foregroundStyle(.secondary) }
+            HStack {
+                let session = pet.selected
+                TextField("回复所选会话",text:Binding(get:{session?.draft ?? ""},set:{ text in
+                    if let session, pet.selected === session { pet.editDraft(text,in:session) }
+                })).disabled(!pet.canReply && (session?.draft.isEmpty ?? true)).onSubmit(pet.reply)
+                Button(session?.supplementing == true ? "补一句" : "发送",action:pet.reply).disabled(!pet.canSend)
+                if session?.state["source"] as? String == "sidecar" {
+                    Button("停止",action:pet.stop).disabled(session?.state["active"] as? Bool != true)
+                }
+            }
+        }.padding(12)
+    }
 }
 
 final class Bubble: NSPanel {
@@ -19,6 +96,7 @@ final class Bubble: NSPanel {
 }
 
 final class Session {
+    var selfID: ObjectIdentifier { ObjectIdentifier(self) }
     let channel: CorePipe
     let thread: String
     var state = PetCoreFrame()
@@ -35,21 +113,22 @@ final class Session {
     }
 }
 
-final class Pet: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuItemValidation {
+final class Pet: NSObject, NSApplicationDelegate, ObservableObject, NSMenuItemValidation {
     let binary: URL
     let panel = Bubble(contentRect: NSRect(x: 0, y: 0, width: 460, height: 430),
                        styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
                        backing: .buffered, defer: false)
-    let image = NSImageView(), picker = NSPopUpButton(), bodyText = NSTextView()
-    let form = NSStackView(), formScroll = NSScrollView(), composer = NSTextField()
-    let notice = NSTextField(wrappingLabelWithString: "")
-    lazy var projectHooks = ProjectHooksView(binary: binary)
-    let sendButton = NSButton(title: "发送", target: nil, action: nil)
-    let stopButton = NSButton(title: "停止", target: nil, action: nil)
+    let image = NSImageView(), bodyText = NSTextView(), scroll = NSScrollView()
+    lazy var projectHooks = ProjectHooks(binary: binary)
+    var caption = ""
+    var canReply: Bool { selected?.state["reply"] as? Bool == true }
+    var canSend: Bool {
+        guard let selected else { return false }
+        return canReply && selected.sending == nil && !selected.draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+    }
     var channels: [UUID: CorePipe] = [:], sessions: [Session] = []
     var selected: Session?, visibleCard: String?, skinURL: URL?
-    var cardDrafts: [String: [String: String]] = [:]
-    var answerFields: [String: NSControl] = [:]
+    @Published var cardDrafts: [String: [String: String]] = [:]
     var skinState = "", globalNotice = ""
     var lastSkin: URL?
     var statusItem: NSStatusItem!
@@ -65,43 +144,12 @@ final class Pet: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuIte
         panel.setFrameAutosaveName("CodexPetBubble")
         image.imageScaling = .scaleProportionallyUpOrDown
         image.setAccessibilityLabel("桌宠动画")
-        image.widthAnchor.constraint(equalToConstant: 54).isActive = true
-        image.heightAnchor.constraint(equalToConstant: 54).isActive = true
-        picker.target = self; picker.action = #selector(selectSession)
-        picker.setAccessibilityLabel("会话")
-        let newButton = FormButton("新建会话…") { [weak self] in self?.newSession() }
-        let header = NSStackView(views: [image, picker, newButton])
-        header.alignment = .centerY
         bodyText.isEditable = false; bodyText.isSelectable = true
         bodyText.drawsBackground = false; bodyText.font = .systemFont(ofSize: NSFont.systemFontSize)
         bodyText.isVerticallyResizable = true; bodyText.textContainer?.widthTracksTextView = true
         bodyText.autoresizingMask = [.width]
-        let scroll = NSScrollView()
         scroll.documentView = bodyText; scroll.hasVerticalScroller = true; scroll.drawsBackground = false
-        form.orientation = .vertical; form.alignment = .leading; form.spacing = 6
-        formScroll.documentView = form; formScroll.hasVerticalScroller = true; formScroll.drawsBackground = false
-        form.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([form.leadingAnchor.constraint(equalTo: formScroll.contentView.leadingAnchor),
-                                     form.topAnchor.constraint(equalTo: formScroll.contentView.topAnchor),
-                                     form.widthAnchor.constraint(equalTo: formScroll.contentView.widthAnchor)])
-        formScroll.heightAnchor.constraint(equalToConstant: 145).isActive = true
-        composer.placeholderString = "回复所选会话"; composer.delegate = self
-        sendButton.target = self; sendButton.action = #selector(reply)
-        composer.target = self; composer.action = #selector(reply)
-        stopButton.target = self; stopButton.action = #selector(stop)
-        let bottom = NSStackView(views: [composer, sendButton, stopButton])
-        let layout = NSStackView(views: [header, projectHooks, scroll, formScroll, notice, bottom])
-        layout.orientation = .vertical; layout.alignment = .leading; layout.spacing = 8
-        let content = NSView()
-        panel.contentView = content
-        content.addSubview(layout)
-        layout.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([layout.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-                                     layout.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-                                     layout.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
-                                     layout.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10)])
-        for view in [header,projectHooks,scroll,formScroll,notice,bottom] {view.widthAnchor.constraint(equalTo: layout.widthAnchor).isActive = true}
-        notice.textColor = .secondaryLabelColor; notice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        panel.contentViewController = NSHostingController(rootView:SessionPanel(pet:self))
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: "Codex 桌宠")
         let menu = NSMenu()
@@ -205,10 +253,7 @@ final class Pet: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuIte
     }
 
     func refresh() {
-        picker.removeAllItems()
-        for s in sessions { picker.addItem(withTitle: (s.cards.isEmpty ? "" : "● ") + s.title) }
-        if let s = selected, let i = sessions.firstIndex(where: { $0 === s }) { picker.selectItem(at: i) }
-        if sessions.isEmpty { picker.addItem(withTitle: "等待会话") }
+        objectWillChange.send()
         let card = selected?.cards.first
         let phase = selected?.state["phase"] as? String ?? ""
         var body = (selected?.text.isEmpty == false ? selected?.text : nil) ?? ""
@@ -220,103 +265,38 @@ final class Pet: NSObject, NSApplicationDelegate, NSTextFieldDelegate, NSMenuIte
             }
         }
         if bodyText.string != body { bodyText.string = body }
-        let id = card?["card"] as? String
-        if id != visibleCard {
-            if let old = visibleCard, sessions.contains(where: { $0.cards.contains { $0["card"] as? String == old } }) { cardDrafts[old] = answers() }
-            visibleCard = id
-            rebuild(card)
-        }
-        formScroll.isHidden = card == nil
+        visibleCard = card?["card"] as? String
         let labels = ["SessionStart":"已连接","UserPromptSubmit":"处理中","PostToolUse":"处理中","PermissionRequest":"命令审批","Stop":"已收尾","Interrupt":"已中断","working":"处理中","ready":"就绪","completed":"已完成","failed":"失败","interrupted":"已中断"]
         let caption = [selected?.state["cwd"] as? String, labels[phase], selected?.notice, globalNotice].compactMap { $0 }.filter { !$0.isEmpty }
-        notice.stringValue = caption.joined(separator: " · ")
-        if composer.stringValue != (selected?.draft ?? "") { composer.stringValue = selected?.draft ?? "" }
-        let canReply = selected?.state["reply"] as? Bool == true
-        composer.isEnabled = canReply || !(selected?.draft.isEmpty ?? true)
-        sendButton.title = selected?.supplementing == true ? "补一句" : "发送"
-        sendButton.isEnabled = canReply && selected?.sending == nil && !composer.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
-        stopButton.isHidden = selected?.state["source"] as? String != "sidecar"
-        stopButton.isEnabled = selected?.state["active"] as? Bool == true
+        self.caption = caption.joined(separator:" · ")
         let active = selected?.state["active"] as? Bool == true
         updateImage(card != nil ? "waiting" : active ? "working" : "idle")
     }
-    func answers() -> [String: String] {
-        var data = [String: String]()
-        for (id, control) in answerFields {
-            if let pick = control as? NSPopUpButton { data[id] = pick.selectedItem?.representedObject as? String ?? "" }
-            else { data[id] = control.stringValue }
+    func respond(_ decision:String,session:Session,card:PetCoreFrame,id:String) {
+        guard selected === session, visibleCard == id else { return }
+        var answers = [String:String]()
+        for item in card["questions"] as? [PetCoreFrame] ?? [] {
+            if let key = item["id"] as? String { answers[key] = cardDrafts[id]?[key] ?? "" }
         }
-        return data
-    }
-    func rebuild(_ card: PetCoreFrame?) {
-        for view in form.arrangedSubviews { form.removeArrangedSubview(view); view.removeFromSuperview() }
-        answerFields.removeAll()
-        guard let card, let s = selected, let id = card["card"] as? String else { return }
-        let actions = NSStackView()
-        func button(_ title: String, _ decision: String) {
-            actions.addArrangedSubview(FormButton(title) { [weak self, weak s] in
-                guard let self, let s, self.selected === s, self.visibleCard == id else { return }
-                self.dispatch(["action":"answer","thread":s.thread,"turn":card["turn"] ?? NSNull(),
-                               "card":id,"decision":decision,"answers":self.answers()], s)
-            })
-        }
-        if card["kind"] as? String == "question" {
-            for q in card["questions"] as? [PetCoreFrame] ?? [] {
-                guard let key = q["id"] as? String else { continue }
-                let label = NSTextField(wrappingLabelWithString: q["question"] as? String ?? "")
-                form.addArrangedSubview(label); label.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
-                let options = q["options"] as? [PetCoreFrame] ?? []
-                let saved = cardDrafts[id]?[key] ?? ""
-                let input: NSControl
-                if options.isEmpty { let field = NSTextField(); field.stringValue = saved; input = field }
-                else if q["isOther"] as? Bool == true {
-                    let combo = NSComboBox()
-                    combo.addItems(withObjectValues: options.compactMap { $0["label"] as? String })
-                    combo.stringValue = saved; input = combo
-                } else {
-                    let pick = NSPopUpButton()
-                    pick.addItem(withTitle: "选择答案")
-                    for option in options {
-                        guard let title = option["label"] as? String else {continue}
-                        pick.addItem(withTitle: title); pick.lastItem?.representedObject = title
-                        pick.lastItem?.toolTip = option["description"] as? String
-                    }
-                    if !saved.isEmpty {pick.selectItem(withTitle: saved)}
-                    input = pick
-                }
-                input.setAccessibilityLabel(label.stringValue)
-                form.addArrangedSubview(input); input.widthAnchor.constraint(equalTo: form.widthAnchor).isActive = true
-                answerFields[key] = input
-            }
-            button("提交答案", "answer"); button("跳过", "cancel")
-        } else {
-            let allowed = card["allowed"] as? [String] ?? ["allow","deny","host"]
-            for (key,title) in [("allow","允许这一次"),("deny","拒绝"),("host","交回 Codex"),("cancel","中断")] where allowed.contains(key) { button(title,key) }
-        }
-        form.addArrangedSubview(actions)
+        dispatch(["action":"answer","thread":session.thread,"turn":card["turn"] ?? NSNull(),
+                  "card":id,"decision":decision,"answers":answers],session)
     }
 
     func dispatch(_ frame: PetCoreFrame, _ s: Session) {
         do { try s.channel.send(frame) }
         catch { s.sending = nil; s.notice = error.localizedDescription; refresh() }
     }
-    func controlTextDidChange(_ obj: Notification) {
-        selected?.draft = composer.stringValue
-        if let s = selected, s.state["phase"] as? String == "closed", s.draft.isEmpty {
-            forget(s); refresh(); return
-        }
-        sendButton.isEnabled = selected?.state["reply"] as? Bool == true && selected?.sending == nil && !composer.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
-    }
-    @objc func selectSession() {
-        let index = picker.indexOfSelectedItem
-        guard sessions.indices.contains(index) else {return}
-        selected = sessions[index]; refresh()
+    func editDraft(_ text:String,in session:Session) {
+        objectWillChange.send()
+        session.draft = text
+        if session.state["phase"] as? String == "closed", text.isEmpty { forget(session); refresh() }
     }
     @objc func reply() {
-        guard let s = selected, sendButton.isEnabled, (composer.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+        guard let s = selected, canSend, (panel.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
         let id = UUID().uuidString
-        s.sending = (id, composer.stringValue, s.state["turn"] as? String); sendButton.isEnabled = false
-        dispatch(["action":s.supplementing ? "supplement" : "reply","clientRequest":id,"thread":s.thread,"turn":s.state["turn"] ?? NSNull(),"text":composer.stringValue], s)
+        objectWillChange.send()
+        s.sending = (id, s.draft, s.state["turn"] as? String)
+        dispatch(["action":s.supplementing ? "supplement" : "reply","clientRequest":id,"thread":s.thread,"turn":s.state["turn"] ?? NSNull(),"text":s.draft], s)
     }
     @objc func stop() {
         guard let s = selected else { return }

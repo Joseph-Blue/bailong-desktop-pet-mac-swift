@@ -8,7 +8,7 @@ enum WorkspaceDiffTarget {
 }
 
 final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDelegate {
-    private struct FileKey:Equatable {let path:String, group:GitWorkspaceStatus.Group?}
+    private struct FileKey:Hashable {let path:String, group:GitWorkspaceStatus.Group?}
     private enum Row {
         case heading(GitWorkspaceStatus.Group), git(GitWorkspaceStatus.Entry), turn(FileEditSummary)
         var key:FileKey? {
@@ -61,8 +61,8 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
 
     private weak var anchor:NSView?, sourceWindow:NSWindow?, popover:AnchoredPopover?
     private let dismissal = PopoverDismissal()
-    private let files = NSPopUpButton()
-    private let operations = NSPopUpButton()
+    private var fileHelp = ""
+    private var operationCount = 0
     private let scroll = WorkspaceDiffPane(), right = WorkspaceDiffPane()
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
     private var message: String?
@@ -78,16 +78,6 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
 
     override func loadView() {
         host.sizingOptions = []; host.setFrameSize(preferredContentSize)
-        files.target = self; files.action = #selector(changeFile)
-        files.autoenablesItems = false; files.controlSize = .small
-        files.font = .systemFont(ofSize:NSFont.systemFontSize(for:.small))
-        files.setAccessibilityLabel(L10n.text(.workspace,"workspaceDiff.files"))
-        files.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        files.cell?.lineBreakMode = .byTruncatingMiddle
-        operations.target = self; operations.action = #selector(changeOperation)
-        operations.controlSize = .small
-        operations.setAccessibilityLabel(L10n.text(.workspace,"workspaceDiff.operations"))
-        operations.setContentCompressionResistancePriority(.required,for:.horizontal)
         for (pane,key) in [(scroll,"workspaceDiff.before"),(right,"workspaceDiff.after")] {
             pane.code.delegate = self
             pane.code.setAccessibilityLabel(L10n.text(.workspace,key))
@@ -110,16 +100,33 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
             splitComparison = value; Self.prefersSplit = value
             renderReview(preservingPosition:true,resetHorizontal:true)
         })
+        let rows = self.rows, terms = self.terms
         host.rootView = AnyView(VStack(spacing: 0) {
             HStack(spacing: 8) {
-                NativeControl(view: files).frame(minWidth: 55, maxWidth: .infinity)
+                Picker(L10n.text(.workspace,"workspaceDiff.files"),selection:Binding(get:{ [weak self] in self?.selected },set:{ [weak self] key in
+                    if let self, let key, selected != key { select(key) }
+                })) {
+                    ForEach(rows.indices,id:\.self) { i in
+                        if let key = rows[i].key {
+                            Text(Self.fileTitle(key.path)).tag(Optional(key)).help(key.path)
+                        } else if case .heading(let group) = rows[i] { Text(terms.text(group.titleKey)).disabled(true) }
+                    }
+                    if let selected, !rows.contains(where:{ $0.key == selected }) {
+                        Text(Self.fileTitle(selected.path)).tag(Optional(selected)).disabled(true)
+                    }
+                }.labelsHidden().pickerStyle(.menu).help(fileHelp).frame(minWidth:55,maxWidth:.infinity,alignment:.leading)
                 HStack(spacing: 2) {
                     action("previous","chevron.up",enabled: !hunks.isEmpty) { [weak self] in self?.goToChange(previous:true) }
                     action("next","chevron.down",enabled: !hunks.isEmpty) { [weak self] in self?.goToChange(previous:false) }
                     action("copy","doc.on.doc",enabled: patch?.binary == false) { [weak self] in self?.copyPatch() }
                 }
                 if counts.length > 0 { Text(AttributedString(counts)).fixedSize() }
-                if !operations.isHidden { NativeControl(view: operations).fixedSize() }
+                if operationCount > 1 {
+                    Picker(L10n.text(.workspace,"workspaceDiff.operations"), selection: Binding(get:{ [weak self] in self?.operationIndex ?? 0 },set:{ [weak self] i in
+                        self?.operationIndex = i; self?.loadSelection(preservingPosition:false)
+                    })) { ForEach(0..<operationCount,id:\.self) { i in Text(L10n.format(.workspace,"workspaceDiff.operation",String(i+1))).tag(i) } }
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                }
                 AccentSegments(L10n.text(.workspace,"workspaceDiff.layout"),
                                options:[(false,L10n.text(.workspace,"workspaceDiff.inline")), (true,L10n.text(.workspace,"workspaceDiff.sideBySide"))],
                                selection:split).fixedSize()
@@ -176,57 +183,26 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
             showMessage(failure)
             return
         }
-        if setGitRows(repository?.status) {reloadFiles()}
+        setGitRows(repository?.status)
         loadSelection(preservingPosition:true)
     }
     private func select(_ key:FileKey) {
         selected = key; operationIndex = 0
-        reloadFiles(); loadSelection(preservingPosition:false)
-    }
-    private func reloadFiles() {
-        files.removeAllItems()
-        for row in rows {
-            switch row {
-            case .heading(let group):
-                let heading = NSMenuItem(title:terms.text(group.titleKey),action:nil,keyEquivalent:"")
-                heading.isEnabled = false
-                files.menu?.addItem(heading)
-            case .git(let entry):addFile(entry.path)
-            case .turn(let edit):addFile(edit.path)
-            }
-        }
-        guard let selected else {return}
-        if let index = rows.firstIndex(where:{$0.key == selected}) {
-            files.selectItem(at:index)
-        } else {
-            addFile(selected.path)
-            files.lastItem?.isEnabled = false
-            files.selectItem(at:files.numberOfItems-1)
-        }
-    }
-    private func addFile(_ path:String) {
-        let file = path as NSString
-        let parent = (file.deletingLastPathComponent as NSString).lastPathComponent
-        let title = file.lastPathComponent+(parent.isEmpty ? "" : " · "+parent)
-        let item = NSMenuItem(title:title,action:nil,keyEquivalent:"")
-        item.toolTip = path
-        files.menu?.addItem(item)
-    }
-    @objc private func changeFile() {
-        guard rows.indices.contains(files.indexOfSelectedItem),let key = rows[files.indexOfSelectedItem].key,key != selected else {return}
-        selected = key; operationIndex = 0
         loadSelection(preservingPosition:false)
+    }
+    private static func fileTitle(_ path:String) -> String {
+        let file = path as NSString, parent = (file.deletingLastPathComponent as NSString).lastPathComponent
+        return file.lastPathComponent+(parent.isEmpty ? "" : " · "+parent)
     }
     private func loadSelection(preservingPosition:Bool) {
         request?.cancel(); request = nil
         guard let selected else {return}
-        operations.isHidden = true
+        operationCount = 0
         let comparison:String
         if let group = selected.group {
             comparison = terms.text("workspaceDiff.comparison."+(group == .staged && initialHead ? "initial" : group.diffKey))
         } else {comparison = L10n.text(.workspace,"workspaceDiff.turnComparison")}
-        files.toolTip = selected.path+"\n"+comparison
-        files.setAccessibilityHelp(comparison)
+        fileHelp = selected.path+"\n"+comparison
         guard let group = selected.group else {
             if case .turn(let edit)? = rows.first(where:{$0.key == selected}) {showTurnPatch(edit)}
             return
@@ -253,11 +229,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
     }
     private func showTurnPatch(_ edit:FileEditSummary) {
         let patches = edit.patches ?? []
-        if patches.count > 1 {
-            operations.removeAllItems()
-            operations.addItems(withTitles:patches.indices.map {L10n.format(.workspace,"workspaceDiff.operation",String($0+1))})
-            operations.selectItem(at:operationIndex); operations.isHidden = false
-        }
+        operationCount = patches.count
         guard patches.indices.contains(operationIndex) else {showMessage(L10n.text(.workspace,"workspaceDiff.unrecorded")); return}
         let change = patches[operationIndex]
         do {
@@ -334,10 +306,6 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         renderReview(preservingPosition:true)
         return true
     }
-    @objc private func changeOperation() {
-        operationIndex = operations.indexOfSelectedItem
-        loadSelection(preservingPosition:false)
-    }
     private func goToChange(previous:Bool) {
         guard !hunks.isEmpty else {return}
         let index = activeHunk.map {($0+(previous ? -1 : 1)+hunks.count)%hunks.count} ?? (previous ? hunks.count-1 : 0)
@@ -358,6 +326,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         if Self.presented === notification.object as? AnchoredPopover {Self.presented = nil}
     }
     private func releaseSource() {
+        host.rootView = AnyView(EmptyView())
         dismissal.stop()
         NotificationCenter.default.removeObserver(self,name:NSWindow.willCloseNotification,object:sourceWindow)
         request?.cancel(); request = nil

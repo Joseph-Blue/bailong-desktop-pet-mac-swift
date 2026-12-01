@@ -4,7 +4,7 @@ struct WorkspaceSummaryView: View {
     let repositories: [GitRepositoryState], selection: String?, snapshot: GitWorkspaceStatus?
     let failure: String?, loading: Bool, style: GitStatusStyle, terms: GitTerminology
     let spaceStatuses: [HuggingFaceSpace:HuggingFaceSpace.Result]
-    let fileScroll: NSScrollView?, diffButton: NSButton?, tableHeight: CGFloat
+    let fileList: WorkspaceFileList?
     let select: (String) -> Void, retry: () -> Void
     private let font = NSFont.systemFont(ofSize: 11)
     private let headingFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
@@ -66,10 +66,9 @@ struct WorkspaceSummaryView: View {
             } else {
                 Text(failure ?? (loading ? L10n.text(.workspace,"status.metadata.text.6") : terms.text("status.metadata.text.7"))).textSelection(.enabled)
             }
-            if let fileScroll {
+            if let fileList {
                 Divider()
-                FlexibleNativeControl(view: fileScroll).frame(height: tableHeight)
-                if let diffButton { NativeControl(view: diffButton).frame(maxWidth: .infinity, alignment: .trailing) }
+                fileList.id(selection)
             }
         }.font(.system(size: 11)).frame(maxWidth: .infinity,alignment: .leading)
     }

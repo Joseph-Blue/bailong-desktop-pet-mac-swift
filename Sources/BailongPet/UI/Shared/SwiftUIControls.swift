@@ -10,23 +10,23 @@ extension View {
 }
 
 /// Bridges to the application's anchored help balloon, including its delay and accessibility text.
-struct HoverHelpIcon: NSViewRepresentable {
+struct HoverHelpIcon: View {
     let label: String
     let message: String
     var richMessage: NSAttributedString?
-
-    func makeNSView(context: Context) -> NSImageView {
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "questionmark.circle", accessibilityDescription: nil)
-        icon.contentTintColor = .secondaryLabelColor
-        icon.setAccessibilityElement(true)
-        return icon
+    var body: some View {
+        Image(systemName:"questionmark.circle").resizable().scaledToFit().foregroundStyle(.secondary)
+            .background(HoverHelpAnchor(message:message,richMessage:richMessage))
+            .accessibilityLabel(label + L10n.text(.app,"hoverHelp.description")).accessibilityHint(message)
     }
+}
 
-    func updateNSView(_ icon: NSImageView, context: Context) {
-        icon.setAccessibilityLabel(label + L10n.text(.app, "hoverHelp.description"))
-        if let richMessage { icon.setHoverHelp(richMessage) }
-        else { icon.hoverHelp = message }
+private struct HoverHelpAnchor: NSViewRepresentable {
+    let message: String
+    let richMessage: NSAttributedString?
+    func makeNSView(context:Context) -> NSView { NSView() }
+    func updateNSView(_ anchor:NSView,context:Context) {
+        if let richMessage { anchor.setHoverHelp(richMessage) } else { anchor.hoverHelp = message }
     }
 }
 
@@ -62,10 +62,9 @@ struct ReportCopyButton: View {
 }
 
 private struct PetAccentKey: EnvironmentKey {
-    static let defaultValue = Color(nsColor: NSColor.controlAccentColor)
+    static let defaultValue = Color(nsColor:.controlAccentColor)
 }
-
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var petAccentColor: Color {
         get { self[PetAccentKey.self] }
         set { self[PetAccentKey.self] = newValue }
@@ -76,23 +75,19 @@ struct PetAccentTint: ViewModifier {
     @ViewState private var tint = Color(nsColor: AppAccent.color)
 
     func body(content: Content) -> some View {
-        content.tint(tint).accentColor(tint).environment(\.petAccentColor, tint)
+        content.tint(tint).accentColor(tint).environment(\.petAccentColor,tint)
             .onReceive(NotificationCenter.default.publisher(for: AppAccent.didChange)) { _ in
                 tint = Color(nsColor: AppAccent.color)
             }
     }
 }
 
-/// 原生分段按钮使用应用取样色，切换窗口焦点时保留当前选项。
-struct AccentSegments<Value: Equatable>: NSViewRepresentable {
+struct AccentSegments<Value: Hashable>: View {
     let title: String
     let options: [(Value, String)]
     @Binding var selection: Value
     var font: NSFont = .systemFont(ofSize: NSFont.systemFontSize)
     var image: ((Value) -> NSImage?)?
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.controlSize) private var controlSize
-    @Environment(\.petAccentColor) private var tint
 
     init(_ title: String, options: [(Value, String)], selection: Binding<Value>,
          font: NSFont = .systemFont(ofSize: NSFont.systemFontSize), image: ((Value) -> NSImage?)? = nil) {
@@ -102,115 +97,41 @@ struct AccentSegments<Value: Equatable>: NSViewRepresentable {
         self.font = font
         self.image = image
     }
-
-    final class Coordinator: NSObject {
-        var select: (Int) -> Void = { _ in }
-        @objc func changed(_ sender: NSSegmentedControl) { select(sender.selectedSegment) }
-    }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(labels: options.map { $0.1 }, trackingMode: .selectOne,
-                                         target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        control.segmentStyle = .rounded
-        return control
-    }
-    func updateNSView(_ control: NSSegmentedControl, context: Context) {
-        control.controlSize = controlSize == .small ? .small : .regular
-        control.font = font
-        control.isEnabled = enabled
-        control.selectedSegmentBezelColor = NSColor(tint)
-        control.setAccessibilityLabel(title)
-        if control.segmentCount != options.count { control.segmentCount = options.count }
-        for (index, option) in options.enumerated() {
-            control.setLabel(option.1, forSegment: index)
-            if let image { control.setImage(image(option.0), forSegment: index) }
-        }
-        control.selectedSegment = options.firstIndex { $0.0 == selection } ?? -1
-        context.coordinator.select = { index in
-            if options.indices.contains(index) { selection = options[index].0 }
-        }
+    var body: some View {
+        Picker(title, selection: $selection) {
+            ForEach(options, id: \.0) { value, text in
+                Group {
+                    if let symbol = image?(value) {
+                        Label { Text(text) } icon: { Image(nsImage: symbol) }
+                            .labelStyle(.titleAndIcon)
+                    } else { Text(text) }
+                }.tag(value)
+            }
+        }.pickerStyle(.segmented).labelsHidden().font(Font(font))
     }
 }
 
-struct AccentSwitchControl: NSViewRepresentable {
+struct AccentSwitchControl: View {
     let title: String
     @Binding var isOn: Bool
-    @Environment(\.isEnabled) private var enabled
 
     init(_ title: String, isOn: Binding<Bool>) {
         self.title = title
         self._isOn = isOn
     }
-    final class Coordinator: NSObject {
-        var set: (Bool) -> Void = { _ in }
-        @objc func changed(_ sender: NSSwitch) { set(sender.state == .on) }
-    }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSSwitch {
-        let control = TintedSwitch()
-        control.target = context.coordinator
-        control.action = #selector(Coordinator.changed(_:))
-        return control
-    }
-    func updateNSView(_ control: NSSwitch, context: Context) {
-        context.coordinator.set = { isOn = $0 }
-        control.setAccessibilityLabel(title)
-        control.isEnabled = enabled
-        if (control.state == .on) != isOn { control.state = isOn ? .on : .off }
-    }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSwitch, context: Context) -> CGSize? {
-        nsView.intrinsicContentSize
-    }
-
-    private final class TintedSwitch: NSSwitch {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            let center = NotificationCenter.default
-            center.removeObserver(self,name:AppAccent.didChange,object:nil)
-            guard window != nil else {return}
-            center.addObserver(self,selector:#selector(refreshAccent),name:AppAccent.didChange,object:nil)
-            refreshAccent()
-        }
-
-        override func viewDidChangeEffectiveAppearance() {
-            super.viewDidChangeEffectiveAppearance()
-            if window != nil {refreshAccent()}
-        }
-
-        @objc private func refreshAccent() { NativeAccentTint.apply(to:self) }
-    }
+    var body: some View { Toggle(title, isOn: $isOn).toggleStyle(.switch).labelsHidden().fixedSize() }
 }
 
-struct ChatSendButton: NSViewRepresentable {
+struct ChatSendButton: View {
     let title: String
     let enabled: Bool
     let shortcut: String
     let font: NSFont
     let send: () -> Void
 
-    func makeNSView(context: Context) -> ActionButton {
-        let button = ActionButton(title, send)
-        button.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil)
-        button.imagePosition = .imageLeading
-        button.extraHorizontalPadding = 24
-        button.configureFlexible(font: font)
-        button.keepsAccentWhenInactive = true
-        button.emphasize()
-        return button
-    }
-    func updateNSView(_ button: ActionButton, context: Context) {
-        if button.font != font { button.configureFlexible(font: font) }
-        if button.title != title {
-            button.title = title
-            button.invalidateIntrinsicContentSize()
-            button.needsDisplay = true
-        }
-        button.isEnabled = enabled
-        button.hoverHelp = shortcut
-        button.callback = send
-    }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ActionButton, context: Context) -> CGSize? {
-        nsView.intrinsicContentSize
+    var body: some View {
+        Button(action: send) { Label(title, systemImage: "arrow.up").font(Font(font)).padding(.horizontal, 18).padding(.vertical, 5) }
+            .buttonStyle(PetFilledButtonStyle()).disabled(!enabled).help(shortcut)
     }
 }
 
@@ -231,77 +152,88 @@ struct FlexibleNativeControl: NSViewRepresentable {
     }
 }
 
-/// 滑块的绘制、键盘步进与拖动跟踪交给 NSSlider。仅在需要预览时通知拖动起止。
-final class TrackingSlider: NSSlider {
-    var trackingChanged: (Bool) -> Void = { _ in }
-    private(set) var trackingMouse = false
-
-    override func mouseDown(with event: NSEvent) {
-        trackingMouse = true
-        trackingChanged(true)
-        super.mouseDown(with: event)
-        trackingMouse = false
-        trackingChanged(false)
-    }
-}
-
-struct AccentSlider: NSViewRepresentable {
+struct AccentSlider: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
-    var step: Double?
-    var ticks: Int
-    var continuous = true
-    var snapsToTicks = false
-    var editingChanged: (Bool) -> Void = { _ in }
-    @Environment(\.isEnabled) private var enabled
-    @Environment(\.petAccentColor) private var tint
+    let step: Double?
+    let ticks: Int
+    let continuous: Bool
+    let editingChanged: (Bool) -> Void
+    @ViewState private var draft: Double?
+    @ViewState private var dragging = false
 
     init(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double? = nil, ticks: Int,
-         continuous: Bool = true, snapsToTicks: Bool = false, editingChanged: @escaping (Bool) -> Void = { _ in }) {
+         continuous: Bool = true, editingChanged: @escaping (Bool) -> Void = { _ in }) {
         self.title = title
         self._value = value
         self.range = range
         self.step = step
         self.ticks = ticks
         self.continuous = continuous
-        self.snapsToTicks = snapsToTicks
         self.editingChanged = editingChanged
     }
+    private var selection: Binding<Double> {
+        Binding(get: { draft ?? value }, set: { raw in
+            let rounded = step.map { range.lowerBound + ((raw - range.lowerBound) / $0).rounded() * $0 } ?? raw
+            let next = min(range.upperBound, max(range.lowerBound, rounded))
+            if dragging && !continuous { draft = next } else { value = next }
+            if !dragging { editingChanged(false) }
+        })
+    }
+    private func edit(_ active: Bool) {
+        dragging = active
+        if !active, let draft { value = draft; self.draft = nil }
+        editingChanged(active)
+    }
+    private func adjust(_ amount: Double) {
+        let unit = step ?? (range.upperBound - range.lowerBound) / 20
+        selection.wrappedValue = value + unit * amount
+    }
 
-    final class Coordinator: NSObject {
-        var changed: (TrackingSlider) -> Void = { _ in }
-        @objc func slide(_ sender: TrackingSlider) { changed(sender) }
+    @ViewBuilder private var track: some View {
+        #if BAILONG_SDK_GLASS
+        if #available(macOS 26.0, *), ticks > 1 {
+            let spacing = (range.upperBound - range.lowerBound) / Double(ticks - 1)
+            let positions: [Double] = (0..<ticks).map { range.lowerBound + Double($0) * spacing }
+            Slider(value:selection, in:range, label:{ Text(title) }, ticks:{
+                SliderTickContentForEach(positions, id: \.self) { value in SliderTick(value) }
+            }, onEditingChanged:edit)
+        } else { legacyTrack }
+        #else
+        legacyTrack
+        #endif
     }
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> TrackingSlider {
-        let slider = TrackingSlider()
-        slider.sliderType = .linear
-        slider.isVertical = false
-        slider.tickMarkPosition = .below
-        slider.target = context.coordinator
-        slider.action = #selector(Coordinator.slide(_:))
-        return slider
+
+    var body: some View {
+        track.labelsHidden().accessibilityLabel(title)
+            .onMoveCommand { direction in
+                switch direction {
+                case .right, .up: adjust(1)
+                case .left, .down: adjust(-1)
+                default: break
+                }
+            }
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: adjust(1)
+                case .decrement: adjust(-1)
+                @unknown default: break
+                }
+            }
     }
-    func updateNSView(_ slider: TrackingSlider, context: Context) {
-        slider.setAccessibilityLabel(title)
-        slider.minValue = range.lowerBound
-        slider.maxValue = range.upperBound
-        slider.numberOfTickMarks = ticks
-        slider.allowsTickMarkValuesOnly = snapsToTicks
-        slider.trackFillColor = NSColor(tint)
-        slider.isContinuous = continuous
-        slider.isEnabled = enabled
-        slider.trackingChanged = editingChanged
-        if !slider.trackingMouse { slider.doubleValue = value }
-        context.coordinator.changed = { sender in
-            let raw = sender.doubleValue
-            let next = step.map { ((raw - range.lowerBound) / $0).rounded() * $0 + range.lowerBound } ?? raw
-            value = min(range.upperBound,max(range.lowerBound,next))
-            if !sender.trackingMouse { editingChanged(false) }
+    private var legacyTrack: some View {
+        VStack(spacing: 0) {
+            Slider(value: selection, in: range, onEditingChanged: edit)
+            if ticks > 1 {
+                Canvas { context, size in
+                    let span = max(0, size.width - 16)
+                    for index in 0..<ticks {
+                        let x = 8 + span * CGFloat(index) / CGFloat(ticks - 1)
+                        context.fill(Path(ellipseIn: CGRect(x: x - 1, y: 0, width: 2, height: 2)), with: .foreground)
+                    }
+                }.frame(height: 2).foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
         }
-    }
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TrackingSlider, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 180, height: nsView.intrinsicContentSize.height)
     }
 }

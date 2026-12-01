@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 
 // 只覆盖本应用外观；nil 交给 AppKit 随系统明暗模式实时更新。
 enum AppAppearance {
@@ -51,9 +50,10 @@ enum AppAccent {
     static let insertionPoint = NSColor(name:nil) { _ in
         selection == "system" ? .textInsertionPointColor : foregroundColor
     }
+    private static let linearSRGB = NSColorSpace(cgColorSpace:CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!)!
     static var textOnFill:NSColor {textColor(on:color)}
     static func textColor(on fill:NSColor) -> NSColor {
-        guard let rgb = fill.usingColorSpace(NativeAccentTint.workingSpace) else {return .alternateSelectedControlTextColor}
+        guard let rgb = fill.usingColorSpace(linearSRGB) else {return .alternateSelectedControlTextColor}
         let luminance = 0.2126*rgb.redComponent + 0.7152*rgb.greenComponent + 0.0722*rgb.blueComponent
         return luminance > 0.179 ? .black : .white
     }
@@ -163,80 +163,5 @@ enum StatusTextColor {
         NSColor(name:nil) {appearance in
             AppAccent.foregroundColor(base,for:appearance,backgroundColor:AppAppearance.bubbleTextBackground)
         }
-    }
-}
-
-// NSSwitch 没有公开 tint 属性。公开 contentFilters 仅映射原生绘制的颜色，
-// 不访问内部子视图、不重画形状，也不替换系统动画、键盘或辅助功能。
-enum NativeAccentTint {
-    fileprivate static let workingSpace = NSColorSpace(cgColorSpace:CGColorSpace(name:CGColorSpace.extendedLinearSRGB)!)!
-    static func apply(to view:NSView) {
-        view.wantsLayer = true
-        // 在关闭状态也保留映射，原生动画第一帧就使用应用强调色。
-        guard AppAccent.selection != "system" else {view.contentFilters = []; return}
-        view.effectiveAppearance.performAsCurrentDrawingAppearance {
-            let source = NSColor.controlAccentColor.usingColorSpace(workingSpace)!
-            let target = AppAccent.color.usingColorSpace(workingSpace)!
-            let from = [source.redComponent,source.greenComponent,source.blueComponent]
-            let to = [target.redComponent,target.greenComponent,target.blueComponent]
-            let mean = from.reduce(0,+)/3
-            let chroma = from.map {$0-mean}, norm = from.map {($0-mean)*($0-mean)}.reduce(0,+)
-            let filter:CIFilter
-            if norm > 0.00001 {
-                // 保持黑、白、灰和 alpha；把原生强调色映射到应用选色。
-                filter = CIFilter(name:"CIColorMatrix")!
-                for (row,key) in ["inputRVector","inputGVector","inputBVector"].enumerated() {
-                    let values = (0..<3).map { column in (row == column ? CGFloat(1) : 0)+(to[row]-from[row])*chroma[column]/norm }
-                    filter.setValue(CIVector(x:values[0],y:values[1],z:values[2],w:0),forKey:key)
-                }
-                filter.setValue(CIVector(x:0,y:0,z:0,w:1),forKey:"inputAVector")
-                filter.setValue(CIVector(x:0,y:0,z:0,w:0),forKey:"inputBiasVector")
-            } else {
-                // 系统石墨色没有色度；只对选中的中间灰值着色，黑白端点不变。
-                filter = CIFilter(name:"CIColorPolynomial")!
-                for (row,key) in ["inputRedCoefficients","inputGreenCoefficients","inputBlueCoefficients"].enumerated() {
-                    let adjustment = (to[row]-from[row])/max(0.00001,from[row]*(1-from[row]))
-                    filter.setValue(CIVector(x:0,y:1+adjustment,z:-adjustment,w:0),forKey:key)
-                }
-                filter.setValue(CIVector(x:0,y:1,z:0,w:0),forKey:"inputAlphaCoefficients")
-            }
-            view.contentFilters = [filter]
-        }
-    }
-}
-extension NSAlert {
-    // 视觉主操作与回车默认操作分开，审批仍默认拒绝。
-    func applyAccent(primary: Int = 0, keyboardDefault: Int? = 0) {
-        if buttons.isEmpty {addButton(withTitle:L10n.text(.app,"nativeControls.showError.button"))}
-        layout()
-        let dangerous = buttons.contains(where: \.hasDestructiveAction)
-        for (index,button) in buttons.enumerated() {
-            // 默认按钮的底色由 AppKit 单独绘制；保留原底色供 NativeAccentTint 映射。
-            let isDefault = !dangerous && index == keyboardDefault
-            button.bezelColor = index == primary && !isDefault && !button.hasDestructiveAction ? AppAccent.color : nil
-            if button.keyEquivalent == "\r" || button.keyEquivalent == "\u{3}" {button.keyEquivalent = ""}
-        }
-        if !dangerous, let keyboardDefault, buttons.indices.contains(keyboardDefault) {
-            let button = buttons[keyboardDefault]
-            button.keyEquivalent = "\r"; window.defaultButtonCell = button.cell as? NSButtonCell
-            if AppAccent.selection != "system" {NativeAccentTint.apply(to:button)}
-        } else {window.defaultButtonCell = nil}
-    }
-    func beginDangerousSheet(for parent:NSWindow, completion:@escaping (NSApplication.ModalResponse)->Void) {
-        precondition(buttons.contains(where: \.hasDestructiveAction))
-        applyAccent(primary:buttons.firstIndex(where: \.hasDestructiveAction)!,keyboardDefault:nil)
-        // 连聚焦按钮的回车激活也拦截；仅拦当前确认框，不影响其他窗口。
-        let monitor = NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
-            guard let self, parent.attachedSheet === self.window else {return event}
-            let target = event.window ?? NSApp.keyWindow
-            guard target === self.window || target === parent else {return event}
-            if event.keyCode == 36 || event.keyCode == 76 {return nil}
-            return event
-        }
-        beginSheetModal(for:parent) { response in
-            if let monitor {NSEvent.removeMonitor(monitor)}
-            completion(response)
-        }
-        window.defaultButtonCell = nil
     }
 }

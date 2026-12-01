@@ -46,6 +46,7 @@ final class MaterialPreview {
 struct AppearanceSettingsPage: View {
     @ObservedObject var preferences: PetPreferences
     let preview: MaterialPreview
+    @ViewState private var positionedColorPanel = false
     private func title(_ key: String) -> String { settingsText("appearance." + key) }
 
     static func searchTarget(_ entry: SettingsSearchEntry, preferences: PetPreferences) -> String {
@@ -82,7 +83,20 @@ struct AppearanceSettingsPage: View {
             if preferences.string("accentStyle") == "custom" {
                 let custom = title("render.text.2")
                 SettingsField(title: custom) {
-                    AccentColorWell(preferences: preferences, title: custom).frame(width: 70, height: 24)
+                    ColorPicker(custom, selection: Binding(get: { Color(nsColor: AppAccent.color(for: "custom")) }, set: { value in
+                        guard let rgb = NSColor(value).usingColorSpace(.sRGB) else { return }
+                        preferences.set([rgb.redComponent,rgb.greenComponent,rgb.blueComponent], for: "accentRGB")
+                    }), supportsOpacity: false).labelsHidden().fixedSize()
+                        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                            if let panel = note.object as? NSColorPanel, preview.window.isVisible, !positionedColorPanel {
+                                positionedColorPanel = true
+                                PanelPresentation.center(panel, on: PanelPresentation.screen(for: preview.window))
+                            }
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+                            if note.object is NSColorPanel { positionedColorPanel = false }
+                        }
+                        .onDisappear { positionedColorPanel = false }
                 }
             }
         } header: { heading("render.text.3", "paintpalette") }
@@ -175,29 +189,5 @@ struct AppearanceSettingsPage: View {
                 }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(selected ? .isSelected : [])
             }
         }.fixedSize()
-    }
-}
-
-private struct AccentColorWell: NSViewRepresentable {
-    let preferences: PetPreferences, title: String
-    func makeCoordinator() -> Coordinator { Coordinator(preferences) }
-    func makeNSView(context: Context) -> CenteredColorWell {
-        let well = CenteredColorWell()
-        well.target = context.coordinator
-        well.action = #selector(Coordinator.change(_:))
-        well.setAccessibilityLabel(title)
-        return well
-    }
-    func updateNSView(_ well: CenteredColorWell, context: Context) {
-        let color = AppAccent.color(for: "custom")
-        if well.color != color { well.color = color }
-    }
-    final class Coordinator: NSObject {
-        let preferences: PetPreferences
-        init(_ preferences: PetPreferences) { self.preferences = preferences }
-        @objc func change(_ well: NSColorWell) {
-            guard let rgb = well.color.usingColorSpace(.sRGB) else { return }
-            preferences.set([rgb.redComponent,rgb.greenComponent,rgb.blueComponent], for: "accentRGB")
-        }
     }
 }

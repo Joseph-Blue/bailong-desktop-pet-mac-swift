@@ -14,7 +14,7 @@ import AppKit
         pipe.close()
         let project = URL(fileURLWithPath: CommandLine.arguments[1])
         let binary = URL(fileURLWithPath: CommandLine.arguments[2])
-        let view = ProjectHooksView(binary: binary)
+        let view = ProjectHooks(binary: binary)
         let previous = UserDefaults.standard.object(forKey: "CodexPetHookProject")
         defer { UserDefaults.standard.set(previous, forKey: "CodexPetHookProject") }
         let menu = view.hookMenu()
@@ -27,8 +27,8 @@ import AppKit
             while view.checkingHooks && Date() < until {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.02))
             }
-            precondition(!view.checkingHooks && view.hookStatus.stringValue.contains(text), view.hookStatus.stringValue)
-            print(view.hookStatus.stringValue)
+            precondition(!view.checkingHooks && view.status.contains(text), view.status)
+            print(view.status)
         }
         func recheck(_ state: String, _ message: String) throws {
             try state.write(to: project.appendingPathComponent("fixture-state"), atomically: true, encoding: .utf8)

@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 extension NSAttributedString.Key {
     static let codeBlockHeader = NSAttributedString.Key("BailongCodeBlockHeader")
@@ -83,17 +83,22 @@ enum CodeBlockRendering {
     }
 }
 
-final class CodeBlockToolbar:NSView {
-    var content:CodeBlockContent
-    private let copyButton:NSButton
-    init(_ content:CodeBlockContent) {
-        self.content = content
-        copyButton = HoverIconButton(symbol:"doc.on.doc",label:L10n.text(.conversation,"codeBlockRendering.label"))
-        super.init(frame:NSRect(x:0,y:0,width:30,height:26))
-        copyButton.isBordered = false; copyButton.bezelStyle = .inline; copyButton.target = self
-        copyButton.frame = bounds; copyButton.autoresizingMask = [.width,.height]; addSubview(copyButton)
-        copyButton.hoverHelp = L10n.text(.app,"application.installMenuBar.text.4")
-        CopyFeedback.attach(to:copyButton) { [weak self] in self?.content.code }
+/// TextKit positions this SwiftUI control in the header line of the text table.
+final class CodeBlockToolbar: NSHostingView<AnyView> {
+    var content: CodeBlockContent {
+        didSet { if !oldValue.isEqual(content) { rootView = Self.button(content) } }
     }
-    required init?(coder:NSCoder) {fatalError()}
+    init(_ content: CodeBlockContent) {
+        self.content = content
+        super.init(rootView: Self.button(content))
+        sizingOptions = []
+    }
+    required init(rootView: AnyView) { fatalError() }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func button(_ content: CodeBlockContent) -> AnyView {
+        let label = L10n.text(.conversation, "codeBlockRendering.label")
+        return AnyView(ReportCopyButton(title: label, value: { content.code }, didCopy: { _ in })
+            .labelStyle(.iconOnly).buttonStyle(.borderless).help(label).modifier(PetAccentTint()))
+    }
 }

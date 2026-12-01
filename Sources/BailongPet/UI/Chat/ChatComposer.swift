@@ -13,7 +13,6 @@ final class ChatComposer: NSObject {
     let composerEditor = MessageEditor()
     fileprivate let display = ComposerDisplay()
     private(set) var composerModel: ModelSelector!
-    private let composerClose = BubbleCloseButton()
     private let preferences: PetPreferences
     private var closeButtonScreenMidX: CGFloat?
     private var localDismissMonitor: Any?, globalDismissMonitor: Any?
@@ -21,9 +20,6 @@ final class ChatComposer: NSObject {
     var isPetInteraction:(NSEvent) -> Bool = { _ in false }
     private var composerInput: MessageInputBox!
     let composerInheritedSettings = ChatReadOnlyModelField()
-    private var composerNew: ActionButton!
-    private let folderAction = NSMenuItem()
-    private var showingNewMenu = false
     private let conversationPicker = ConversationPicker()
     private let workspace = WorkspaceStatusView()
     private var host: NSHostingView<ComposerView>!
@@ -52,16 +48,13 @@ final class ChatComposer: NSObject {
         composer.contentView = c
         composerEditor.usesCompactContextMenu = true
         composerInput = ChatViewLayout.inputBox(composerEditor)
-        composerClose.onClose = { [weak self] in self?.hideComposer() }
         composerModel = ModelSelector(models)
-        composerNew = ActionButton(L10n.text(.conversation,"chatWindow.toolbar.label.2")) { [weak self] in self?.showNewMenu() }
-        composerNew.image = NSImage(systemSymbolName:"chevron.down",accessibilityDescription:nil)
-        composerNew.imagePosition = .imageTrailing
         conversationPicker.onSelect = { [weak self] in self?.onSelect($0) }
         workspace.onStatusChange = { [weak self] in self?.updateLayout() }
         workspace.onOpen = { [weak self] in self?.onOpenWorkspace($0) }
         host = NSHostingView(rootView:ComposerView(display:display,editor:composerInput,model:composerModel,inherited:composerInheritedSettings,
-            conversationPicker:conversationPicker,workspace:workspace,closeControl:composerClose,newMenu:composerNew,
+            conversationPicker:conversationPicker,workspace:workspace,close:{ [weak self] in self?.hideComposer() },
+            newDefault:{ [weak self] in self?.onNewDefault() },newHere:{ [weak self] in self?.onNew() },newElsewhere:{ [weak self] in self?.onFolder() },
             chooseMode:{ [weak self] kind in
                 guard let self else {return}
                 self.onMode(kind)
@@ -127,7 +120,8 @@ final class ChatComposer: NSObject {
         let point = NSEvent.mouseLocation
         conversationPicker.dismissIfOutside(at:point,window:event.window)
         if isPetInteraction(event) {return}
-        if workspace.containsInteraction(at:point) || showingNewMenu || composer.frame.contains(point) || composerModel.containsInteraction(at:point,window:event.window) || conversationPicker.containsInteraction(at:point,window:event.window) {return}
+        let trackingMenu = event.window.map { $0.level >= .popUpMenu } ?? false
+        if workspace.containsInteraction(at:point) || trackingMenu || composer.frame.contains(point) || composerModel.containsInteraction(at:point,window:event.window) || conversationPicker.containsInteraction(at:point,window:event.window) {return}
         hideComposer()
     }
     private func stopDismissMonitoring() {
@@ -152,27 +146,12 @@ final class ChatComposer: NSObject {
         if display.shortcut != help { display.shortcut = help }
     }
 
-    private func showNewMenu() {
-        let menu = AccentMenuRows.menu(); menu.autoenablesItems = false
-        let defaultItem = NSMenuItem(title:L10n.text(.conversation,"composer.defaultItem"),action:#selector(newDefault),keyEquivalent:""); defaultItem.target = self
-        let same = NSMenuItem(title:L10n.text(.conversation,"composer.same"),action:#selector(newHere),keyEquivalent:""); same.target = self
-        folderAction.target = self; folderAction.action = #selector(newElsewhere)
-        menu.addItem(defaultItem); menu.addItem(same); menu.addItem(folderAction)
-        showingNewMenu = true
-        menu.popUp(positioning:nil,at:NSPoint(x:0,y:composerNew.bounds.maxY+4),in:composerNew)
-        showingNewMenu = false
-        menu.removeItem(folderAction)
-    }
-    @objc private func newHere() {onNew()}
-    @objc private func newDefault() {onNewDefault()}
-    @objc private func newElsewhere() {onFolder()}
-
     func updateLayout(force:Bool = false) {
         guard (composerVisible || force),!sizing else {return}
         sizing = true
         defer { sizing = false }
         let previousSize = composerMotion.frame.size
-        let model: ModelSummaryButton = display.state.kind == .project ? composerInheritedSettings : composerModel
+        let model: ModelSummary = display.state.kind == .project ? composerInheritedSettings : composerModel
         let availableScreen = (composer.screen ?? NSScreen.main)?.visibleFrame.width ?? 900
         let width = min(availableScreen, ComposerDisplay.preferredWidth)
         if display.width != width { display.width = width }
@@ -216,14 +195,8 @@ final class ChatComposer: NSObject {
         composerEditor.update(font:font,editable:state.canEdit)
         composerModel.font = font
         composerInheritedSettings.font = font
-        composerNew.configureFlexible(font:font)
         let external = state.kind == .project
         composerModel.isEnabled = state.canEdit && !external
-        composerNew.isEnabled = state.runningTitle == nil && !state.readOnly
-        folderAction.isEnabled = state.canEdit && !external
-        folderAction.title = L10n.text(.conversation,state.conversation?.threadID == nil && state.conversation?.turns.isEmpty == true ? "composer.refresh.heading.2" : "composer.refresh.heading.3")
-        conversationPicker.title = state.conversation?.title ?? L10n.text(.conversation,"composer.refresh.heading")
-        conversationPicker.setHoverHelp(state.conversation?.title) { [weak conversationPicker] in conversationPicker?.hasTruncatedTitle == true }
         conversationPicker.conversations = choices
         workspace.update(conversation:state.conversation,executing:state.executing,visible:composerVisible)
         composerInheritedSettings.update(settings:state.modelSettings,conversation:state.conversation,notice:state.modelNote,hookModel:state.hookModel)

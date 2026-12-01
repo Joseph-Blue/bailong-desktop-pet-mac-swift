@@ -87,7 +87,7 @@ final class BubbleTaskList: NSView {
             section(L10n.text(.tasks,"overview.rebuild.text"), Array(rows.prefix(active.count)), empty: incoming.status ?? L10n.text(.tasks,"overview.empty"))
             section(L10n.text(.tasks,"overview.rebuild.text.2"), Array(rows.dropFirst(active.count)), empty: incoming.status ?? L10n.text(.tasks,"overview.empty.2"))
         }.frame(width: bounds.width, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-        host.rootView = AnyView(content)
+        host.rootView = AnyView(content.modifier(PetAccentTint()))
         let height = max(1,ceil(host.fittingSize.height))
         host.frame = NSRect(x: 0, y: 0, width: bounds.width, height: height)
         if frame.height != height { frame.size.height = height; onResize?(height) }
@@ -108,12 +108,10 @@ private final class BubbleTaskRow {
     var isOnscreen: Bool { marker.window?.isVisible == true && !marker.visibleRect.isEmpty }
     private(set) var task:BubbleTaskSummary
     let scale:CGFloat
-    private let spinner = NSTextField(labelWithString:"⠋"), name = NSTextField(labelWithString:""), elapsed = NSTextField(labelWithString:"00:00")
-    private let activity = ProgressMarqueeView(frame:.zero)
-    private let activityIcon = TaskActivitySymbolView(frame:.zero)
-    private let watch = NSImageView()
-    private let stateIcon = NSImageView()
-    private let jump = NSImageView()
+    private let spinner = ProgressLabel("⠋"), name = ProgressLabel(""), elapsed = ProgressLabel("00:00")
+    private let activity = ProgressMarquee()
+    private let activityIcon = ActivitySymbol()
+    private var statusSymbol = ""
     private var metadata:WorkspaceStatusView?
     private var hasGit = false
     private var renderedMetadataHeight: CGFloat = 0
@@ -133,14 +131,11 @@ private final class BubbleTaskRow {
     init(task:BubbleTaskSummary,scale:CGFloat) {
         self.task = task; self.scale = scale
         name.stringValue = task.title.split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
-        name.font = .systemFont(ofSize:12*scale); name.lineBreakMode = .byTruncatingTail; name.maximumNumberOfLines = 1
+        name.font = .systemFont(ofSize:12*scale)
         spinner.font = .monospacedSystemFont(ofSize:12*scale,weight:.medium)
-        elapsed.font = .monospacedDigitSystemFont(ofSize:11*scale,weight:.medium); elapsed.alignment = .right
-        watch.image = NSImage(systemSymbolName:"stopwatch",accessibilityDescription:L10n.text(.tasks,"overview.accessibilityDescription"))
+        elapsed.font = .monospacedDigitSystemFont(ofSize:11*scale,weight:.medium)
         activity.stringValue = task.activityLine ?? ""; activity.font = .systemFont(ofSize:11*scale); activity.textColor = StatusTextColor.secondary
         activity.isHidden = task.activityLine == nil
-        jump.image = NSImage(systemSymbolName:"arrow.up.right",accessibilityDescription:L10n.text(.tasks,"overview.accessibilityDescription.2"))
-        jump.contentTintColor = .tertiaryLabelColor
         update(task)
     }
     func update(_ task:BubbleTaskSummary) {
@@ -151,10 +146,9 @@ private final class BubbleTaskRow {
         if workspaceChanged {updateWorkspace()}
         name.stringValue = task.title.split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
         activity.stringValue = task.activityLine ?? ""; activity.isHidden = task.activityLine == nil
-        activityIcon.isHidden = activity.isHidden
         activityIcon.update(task.activity,pointSize:15*scale)
         let symbol = task.connectionFailed ? "wifi.slash" : task.status == "completed" ? "checkmark.circle.fill" : task.status == "failed" ? "exclamationmark.triangle.fill" : "xmark.circle.fill"
-        stateIcon.image = NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
+        statusSymbol = symbol
         marker.setHoverHelp([name.stringValue,task.activity?.text].compactMap {$0}.joined(separator:"\n")) { [weak self] in
             guard let self else {return false}
             return self.name.hasTruncatedText || self.activity.textOverflows
@@ -197,21 +191,21 @@ private final class BubbleTaskRow {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 4 * scale) {
                         Group {
-                            if task.active && task.activity?.kind != .attention { NativeControl(view: spinner) }
-                            else if !task.active { NativeControl(view: stateIcon) }
+                            if task.active && task.activity?.kind != .attention { ProgressLabelText(label:spinner) }
+                            else if !task.active { ProgressWatch(label:elapsed,symbol:statusSymbol) }
                             else { Color.clear }
                         }.frame(width: 18 * scale)
-                        FlexibleNativeControl(view: name).frame(maxWidth: .infinity)
+                        ProgressLabelText(label:name).frame(maxWidth: .infinity)
                         if task.active || task.end != nil {
-                            NativeControl(view: watch).frame(width: 13 * scale, height: 13 * scale)
-                            NativeControl(view: elapsed).fixedSize()
+                            ProgressWatch(label:elapsed).frame(width: 13 * scale, height: 13 * scale)
+                            ProgressLabelText(label:elapsed).fixedSize(horizontal:true,vertical:false)
                         }
-                        NativeControl(view: jump).frame(width: 11 * scale, height: 11 * scale)
+                        Image(systemName:"arrow.up.right").resizable().scaledToFit().foregroundStyle(.tertiary).frame(width: 11 * scale, height: 11 * scale)
                     }.frame(height: titleHeight)
                     if task.activityLine != nil {
                         HStack(spacing: 6 * scale) {
-                            NativeControl(view: activityIcon).frame(width: activityIcon.layoutSize.width, height: activityIcon.layoutSize.height)
-                            FlexibleNativeControl(view: activity)
+                            ActivitySymbolImage(model:activityIcon).frame(width: activityIcon.layoutSize.width, height: activityIcon.layoutSize.height)
+                            MarqueeText(model:activity)
                         }.frame(height: activityHeight).padding(.leading, inset)
                     }
                 }.contentShape(Rectangle())
@@ -225,7 +219,7 @@ private final class BubbleTaskRow {
     private func restoreTitle() {
         guard renderedSweep != -2 else {return}
         renderedSweep = -2
-        name.attributedStringValue = NSAttributedString(string:name.stringValue,attributes:[.font:name.font!,.foregroundColor:NSColor.labelColor])
+        name.attributedStringValue = NSAttributedString(string:name.stringValue,attributes:[.font:name.font,.foregroundColor:NSColor.labelColor])
     }
     func refresh(frame index:Int) {
         if task.active && ProgressTextEffects.enabled && marker.window?.isVisible == true && !marker.visibleRect.isEmpty {
@@ -233,28 +227,24 @@ private final class BubbleTaskRow {
             let sweep = ProgressTextEffects.sweepTick(elapsed:elapsedSweep)
             if sweep != renderedSweep {
                 renderedSweep = sweep
-                name.attributedStringValue = ProgressTextEffects.title(name.stringValue,font:name.font!,appearance:marker.effectiveAppearance,elapsed:elapsedSweep)
+                name.attributedStringValue = ProgressTextEffects.title(name.stringValue,font:name.font,appearance:marker.effectiveAppearance,elapsed:elapsedSweep)
             }
         } else {restoreTitle()}
-        let waiting = task.activity?.kind == .attention
-        spinner.isHidden = !task.active || waiting; stateIcon.isHidden = task.active
         if task.active && renderedFrame != index {
             renderedFrame = index
-            spinner.attributedStringValue = InlineStatusLayout.braille(["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"][index],font:spinner.font!,color:AppAccent.foregroundColor)
-            spinner.textColor = AppAccent.foregroundColor
+            spinner.attributedStringValue = InlineStatusLayout.braille(["⠋","⠙","⠹","⠸","⠼","⠴","⠦","⠧","⠇","⠏"][index],font:spinner.font,color:AppAccent.foregroundColor)
         }
-        let hasTime = task.active || task.end != nil
-        elapsed.isHidden = !hasTime; watch.isHidden = !hasTime
         let nextElapsed = task.end.map {TaskTiming.elapsed(start:task.start,end:$0)} ?? (task.active ? TaskTiming.elapsed(start:task.start) : "")
         if elapsed.stringValue != nextElapsed {
             elapsed.stringValue = nextElapsed
             needsRowLayout = true
         }
+        let visible = isOnscreen && !marker.isHiddenOrHasHiddenAncestor
+        if visible && task.activityLine != nil { activity.start() } else { activity.stop() }
+        TaskActivityAppearance.apply(task.activity,icon:activityIcon,text:activity,visible:visible)
         guard needsRowLayout else {return}
         needsRowLayout = false
         let textColor = task.active ? NSColor.labelColor : task.connectionFailed ? StatusTextColor.red : task.status == "completed" ? StatusTextColor.green : task.status == "failed" ? StatusTextColor.yellow : StatusTextColor.red
-        elapsed.textColor = textColor; watch.contentTintColor = textColor; stateIcon.contentTintColor = textColor
-        TaskActivityAppearance.apply(task.activity,icon:activityIcon,text:activity,visible:marker.window?.isVisible == true && !marker.visibleRect.isEmpty)
-        if task.activityLine != nil { activity.start() }
+        elapsed.textColor = textColor
     }
 }

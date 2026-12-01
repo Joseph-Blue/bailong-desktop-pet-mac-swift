@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 enum ModelPresentation {
     static func name(_ id:String,displayName:String? = nil) -> String {
@@ -63,83 +63,46 @@ enum ModelSummaryLayout {
 }
 
 // 两类会话共用模型摘要的尺寸、字体和图标，只有可编辑的模型选择器提供操作。
-class ModelSummaryButton:NSButton {
-    private var summaryText:String?
-    private var speed = ChatSpeed.standard
-    private var providerIcon:NSImage?
-    private var widthLimit:NSLayoutConstraint!
-    var maximumLayoutWidth:CGFloat = ModelSummaryLayout.maximumModelWidth {
-        didSet {
-            let value = max(1,min(ModelSummaryLayout.maximumModelWidth,maximumLayoutWidth))
-            if abs(value-maximumLayoutWidth) > 0.5 {maximumLayoutWidth = value; return}
-            guard abs(value-oldValue) > 0.5 else {return}
-            widthLimit?.constant = value
-            invalidateIntrinsicContentSize()
-            superview?.needsLayout = true
-        }
+class ModelSummary: NSObject, ObservableObject {
+    let anchor = NSView()
+    private(set) var title = "", speed = ChatSpeed.standard
+    private(set) var providerIcon: NSImage?
+    var font = NSFont.systemFont(ofSize:13) { didSet { if font != oldValue { objectWillChange.send() } } }
+    var isEnabled = true { didSet { if isEnabled != oldValue { objectWillChange.send() } } }
+    var accessibilityTitle = "" { didSet { if accessibilityTitle != oldValue { objectWillChange.send() } } }
+    var maximumLayoutWidth: CGFloat = ModelSummaryLayout.maximumModelWidth
+    var contentWidth: CGFloat {
+        let iconWidth = (providerIcon == nil ? 0 : font.pointSize+4) + (speed == .standard ? 0 : font.pointSize*(speed == .ultrafast ? 1.5 : 1)+4)
+        return ceil((title as NSString).size(withAttributes:[.font:font]).width + iconWidth + font.pointSize + 24)
     }
-    var naturalLayoutWidth:CGFloat {min(ModelSummaryLayout.maximumModelWidth,intrinsicContentSize.width.rounded(.up))}
-    var layoutWidth:CGFloat {min(maximumLayoutWidth,intrinsicContentSize.width.rounded(.up))}
-
+    var naturalLayoutWidth: CGFloat { min(ModelSummaryLayout.maximumModelWidth,contentWidth) }
+    var layoutWidth: CGFloat { min(maximumLayoutWidth,naturalLayoutWidth) }
     @discardableResult func setSummary(_ text:String,speed:ChatSpeed,providerIcon:NSImage? = nil) -> Bool {
-        guard summaryText != text || self.speed != speed || self.providerIcon !== providerIcon else {return false}
-        summaryText = text; self.speed = speed; self.providerIcon = providerIcon
-        title = text
-        setAccessibilityValue((speed == .standard ? "" : speed.title+" · ")+text)
-        applySummaryIcons()
-        invalidateIntrinsicContentSize()
-        needsDisplay = true
-        superview?.needsLayout = true
+        guard title != text || self.speed != speed || self.providerIcon !== providerIcon else { return false }
+        objectWillChange.send()
+        title = text; self.speed = speed; self.providerIcon = providerIcon
         return true
     }
-    override var font:NSFont? {
-        didSet {
-            guard oldValue != font else {return}
-            applySummaryIcons()
-            invalidateIntrinsicContentSize()
-        }
+}
+
+struct ModelSummaryControl: View {
+    @ObservedObject var model: ModelSummary
+    var open: (() -> Void)?
+    private var label: some View {
+        HStack(spacing:4) {
+            if let icon = model.providerIcon { Image(nsImage:icon).resizable().scaledToFit().frame(width:model.font.pointSize,height:model.font.pointSize) }
+            if let icon = model.speed.icon { Image(nsImage:icon).resizable().scaledToFit()
+                .frame(width:model.font.pointSize*(model.speed == .ultrafast ? 1.5 : 1),height:model.font.pointSize) }
+            Text(model.title).lineLimit(1).truncationMode(.tail)
+            Image(systemName:open == nil ? "lock" : "chevron.down")
+        }.font(Font(model.font))
     }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applySummaryIcons()
+    var body: some View {
+        Group {
+            if let open { Button(action:open) { label }.disabled(!model.isEnabled) }
+            else { label }
+        }.background(FlexibleNativeControl(view:model.anchor).allowsHitTesting(false))
+            .accessibilityElement(children:.combine).accessibilityLabel(model.accessibilityTitle)
+            .accessibilityValue((model.speed == .standard ? "" : model.speed.title+" · ")+model.title)
     }
-    private func applySummaryIcons() {
-        guard let text = summaryText,providerIcon != nil || speed != .standard else {return}
-        let font = font ?? .systemFont(ofSize:13)
-        let side = font.pointSize
-        let foreground = NSColor(cgColor:AppAppearance.resolvedColor(.labelColor,for:effectiveAppearance)) ?? .labelColor
-        let value = NSMutableAttributedString(string:"")
-        func append(_ image:NSImage,width:CGFloat) {
-            let square = NSSize(width:width,height:side)
-            let icon = NSImage(size:square,flipped:false) { rect in
-                image.draw(in:ModelSummaryButton.imageRect(for:image,in:rect))
-                if image.isTemplate {foreground.setFill(); rect.fill(using:.sourceIn)}
-                return true
-            }
-            let attachment = NSTextAttachment(); attachment.image = icon
-            attachment.bounds = NSRect(x:0,y:(font.capHeight-side)/2,width:width,height:side)
-            value.append(NSAttributedString(attachment:attachment))
-            value.append(NSAttributedString(string:" ",attributes:[.font:font]))
-        }
-        if let providerIcon {append(providerIcon,width:side)}
-        if let icon = speed.icon {append(icon,width:speed == .ultrafast ? side*1.5 : side)}
-        value.append(NSAttributedString(string:text,attributes:[.font:font]))
-        attributedTitle = value
-    }
-    private static func imageRect(for image:NSImage,in rect:NSRect) -> NSRect {
-        let size = image.size
-        let scale = min(rect.width/size.width,rect.height/size.height)
-        let width = size.width*scale, height = size.height*scale
-        return NSRect(x:rect.midX-width/2,y:rect.midY-height/2,width:width,height:height)
-    }
-    override init(frame:NSRect) {
-        super.init(frame:frame)
-        bezelStyle = .rounded; font = .systemFont(ofSize:13)
-        setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        setContentHuggingPriority(.required,for:.horizontal)
-        (cell as? NSButtonCell)?.lineBreakMode = .byTruncatingTail
-        widthLimit = widthAnchor.constraint(lessThanOrEqualToConstant:ModelSummaryLayout.maximumModelWidth)
-        widthLimit.isActive = true
-    }
-    required init?(coder:NSCoder) {fatalError()}
 }

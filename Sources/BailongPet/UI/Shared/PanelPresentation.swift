@@ -46,15 +46,6 @@ final class AnchoredPopover:NSPopover {
     }
 }
 
-final class CenteredColorWell:NSColorWell {
-    override func activate(_ exclusive:Bool) {
-        let target = PanelPresentation.screen(for:window)
-        super.activate(exclusive)
-        // 只在用户打开颜色面板时定位，颜色变化继续走 NSColorWell 的原生 target/action。
-        PanelPresentation.center(NSColorPanel.shared,on:target)
-    }
-}
-
 // 非激活面板上的 transient Popover 同步监听应用内外点击，并在打开普通窗口前可立即收起。
 final class PopoverDismissal {
     private static let active = NSHashTable<NSPopover>.weakObjects()

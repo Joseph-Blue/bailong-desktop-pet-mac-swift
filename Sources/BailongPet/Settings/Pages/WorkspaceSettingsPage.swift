@@ -27,12 +27,10 @@ final class WorkspaceSettingsActions: ObservableObject {
     func confirmClear() {
         guard !clearing else {return}
         window.makeFirstResponder(nil)
-        let alert = NSAlert(); alert.alertStyle = .warning
-        alert.messageText = L10n.text(.settings,"workspace.confirmClear.messageText")
-        alert.informativeText = L10n.text(.settings,"workspace.confirmClear.informativeText")+LocalStorage.workspace.path
-        alert.addButton(withTitle:L10n.text(.conversation,"chatWindow.renameConversation.button.2"))
-        alert.addButton(withTitle:L10n.text(.settings,"workspace.confirmClear.button.2")).hasDestructiveAction = true
-        alert.beginDangerousSheet(for:window) { [weak self] response in
+        PetDialog(L10n.text(.settings,"workspace.confirmClear.messageText"),
+            message:L10n.text(.settings,"workspace.confirmClear.informativeText")+LocalStorage.workspace.path,
+            buttons:[L10n.text(.conversation,"chatWindow.renameConversation.button.2"),L10n.text(.settings,"workspace.confirmClear.button.2")],
+            primary:nil,cancel:0,destructive:1).present(on:window) { [weak self] response in
             guard let self,response == .alertSecondButtonReturn else {return}
             self.clearing = true; self.reload()
             self.clear { [weak self] result in

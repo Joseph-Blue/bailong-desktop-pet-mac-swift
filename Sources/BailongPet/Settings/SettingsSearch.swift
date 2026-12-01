@@ -136,7 +136,7 @@ struct SettingsSearchEntry {
     }
 }
 
-private final class SettingsResultsModel: ObservableObject {
+final class SettingsResultsModel: ObservableObject {
     @Published var entries = [SettingsSearchEntry]()
     @Published var selection: Int?
     @Published var focusRequest = 0
@@ -146,36 +146,15 @@ private final class SettingsResultsModel: ObservableObject {
     func openSelection() {
         if let selection, entries.indices.contains(selection) { onOpen(entries[selection]) }
     }
+    func show(_ values: [SettingsSearchEntry]) {
+        entries = values
+        selection = values.isEmpty ? nil : 0
+        revision += 1
+    }
+    func focus() { focusRequest += 1 }
 }
 
-final class SettingsSearchResults: NSView {
-    private let model = SettingsResultsModel()
-    var onOpen: (SettingsSearchEntry) -> Void {
-        get { model.onOpen }
-        set { model.onOpen = newValue }
-    }
-    var onCancel: () -> Void {
-        get { model.onCancel }
-        set { model.onCancel = newValue }
-    }
-    init() {
-        super.init(frame:.zero)
-        let host = NSHostingView(rootView: SettingsResultsView(model:model))
-        host.frame = bounds
-        host.autoresizingMask = [.width,.height]
-        addSubview(host)
-    }
-    required init?(coder:NSCoder) { fatalError() }
-    func show(_ values:[SettingsSearchEntry]) {
-        model.entries = values
-        model.selection = values.isEmpty ? nil : 0
-        model.revision += 1
-    }
-    func focus() { model.focusRequest += 1 }
-    func openSelection() { model.openSelection() }
-}
-
-private struct SettingsResultsView: View {
+struct SettingsResultsView: View {
     @ObservedObject var model: SettingsResultsModel
     @FocusState private var focused: Bool
     var body: some View {

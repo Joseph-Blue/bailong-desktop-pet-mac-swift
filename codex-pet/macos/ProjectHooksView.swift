@@ -1,30 +1,37 @@
-import AppKit
+import SwiftUI
 
-final class ProjectHooksView: NSStackView, NSMenuItemValidation {
+struct ProjectHooksView: View {
+    @ObservedObject var hooks: ProjectHooks
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(hooks.status).font(.callout).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(hooks.detail)
+            Menu("项目 Hook") {
+                Button("重新检查", action: hooks.recheckHooks).disabled(!hooks.canRecheck)
+                Button("选择项目并检查…", action: hooks.selectHookProject)
+                Button("登记项目 Hook…", action: hooks.installHooks)
+            }.disabled(hooks.checkingHooks).fixedSize()
+        }
+    }
+}
+
+final class ProjectHooks: NSObject, ObservableObject, NSMenuItemValidation {
     let binary: URL
     let installer: URL
-    let hookStatus = NSTextField(wrappingLabelWithString: "请选择要检查的项目")
-    private(set) var checkingHooks = false
+    @Published private(set) var status = "请选择要检查的项目"
+    @Published private(set) var detail = ""
+    @Published private(set) var checkingHooks = false
     private var hookProject: URL?
-
+    var canRecheck: Bool { !checkingHooks && hookProject != nil }
     var codexExecutable: (() throws -> URL)?
 
     init(binary: URL, installer: URL? = nil) {
         self.binary = binary
         let executable = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
         self.installer = installer ?? executable.deletingLastPathComponent().appendingPathComponent("install-hooks.py")
-        super.init(frame: .zero)
-        let actions = NSPopUpButton(frame: .zero, pullsDown: true)
-        actions.menu = hookMenu()
-        actions.menu?.insertItem(withTitle: "项目 Hook", action: nil, keyEquivalent: "", at: 0)
-        actions.setAccessibilityLabel("项目 Hook")
-        hookStatus.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        hookStatus.isSelectable = true
-        alignment = .firstBaseline
-        addArrangedSubview(actions)
-        addArrangedSubview(hookStatus)
     }
-    required init?(coder: NSCoder) { fatalError() }
 
     func restore() {
         hookProject = UserDefaults.standard.url(forKey: "CodexPetHookProject")
@@ -67,8 +74,8 @@ final class ProjectHooksView: NSStackView, NSMenuItemValidation {
         checkingHooks = true
         hookProject = project
         UserDefaults.standard.set(project, forKey: "CodexPetHookProject")
-        hookStatus.stringValue = project.lastPathComponent + (install ? " · 正在登记…" : " · 正在检查…")
-        hookStatus.toolTip = project.path
+        status = project.lastPathComponent + (install ? " · 正在登记…" : " · 正在检查…")
+        detail = project.path
         let binary = self.binary, script = self.installer
         let cli = Result { try codexExecutable?() }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -101,13 +108,13 @@ final class ProjectHooksView: NSStackView, NSMenuItemValidation {
             let message = project.lastPathComponent + " · " + result
             DispatchQueue.main.async {
                 self.checkingHooks = false
-                self.hookStatus.stringValue = message
-                self.hookStatus.toolTip = project.path + "\n" + result
+                self.status = message
+                self.detail = project.path + "\n" + result
             }
         }
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(recheckHooks) { return !checkingHooks && hookProject != nil }
+        if item.action == #selector(recheckHooks) { return canRecheck }
         return !checkingHooks
     }
 }
