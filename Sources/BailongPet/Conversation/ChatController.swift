@@ -40,6 +40,7 @@ final class ChatController {
     private var historyInputPage = [String]()
     private var historyInputRequest = UUID()
     var desktopTaskReadStatus:String? = L10n.text(.conversation,"chatController.quota.text")
+    lazy var petCore = PetCoreSessions(chat:self)
     lazy var desktopSession:DesktopConversationSession = {
         let session = DesktopConversationSession(store:store,preferences:pet.preferences,
             canSend:{ [unowned self] in self.running == nil },isClosing:{ [unowned self] in self.closing })
@@ -63,7 +64,7 @@ final class ChatController {
         }
     }
     func reloadHistory() throws {
-        guard running == nil && !desktopSession.hasPendingSend else {throw PetFailure(message:L10n.text(.conversation,"chatController.reloadHistory.message"))}
+        guard running == nil && !desktopSession.hasPendingSend && !petCore.hasPendingWork else {throw PetFailure(message:L10n.text(.conversation,"chatController.reloadHistory.message"))}
         let key = selected.key, composerKey = composerSelection?.key
         try store.reload(recording:pet.preferences.bool("recordHistory"))
         ui.invalidateHistoryDisplay()
@@ -73,14 +74,14 @@ final class ChatController {
     }
     func clearLocalData() throws {
         guard !clearingWorkspace else {throw PetFailure(message:L10n.text(.conversation,"chatController.clearLocalData.message"))}
-        guard running == nil && !desktopSession.hasPendingSend else {throw PetFailure(message:L10n.text(.conversation,"chatController.clearLocalData.message.2"))}
+        guard running == nil && !desktopSession.hasPendingSend && !petCore.hasPendingWork else {throw PetFailure(message:L10n.text(.conversation,"chatController.clearLocalData.message.2"))}
         saveTimer?.invalidate(); saveTimer = nil
         try store.clear()
         unstartedConversations.removeAll(); recentComposerTargets.removeAll()
         selected = store.create(cwd:LocalStorage.workspace.path); composerSelection = selected; composerKind = .persona
         UserDefaults.standard.removeObject(forKey:ComposerDestination.defaultsKey)
         modelLoaders.values.forEach {$0.invalidate()}
-        ui.clearDrafts(); desktopSession.clear()
+        ui.clearDrafts(); desktopSession.clear(); petCore.clear()
         pet.bubble.resolveQuestions(); pet.bubble.discardCards()
         pet.preferences.reset(Array(PetPreferences.defaults.keys))
         persist()
@@ -144,7 +145,8 @@ final class ChatController {
         ui.onSubmit = { [weak self] key,text,entry in self?.submit(text,to:key,entry:entry) }
         ui.onStop = { [weak self] key in
             guard let self else {return}
-            if self.desktopSession.preparing(key) {self.desktopSession.cancelPreparation(key)}
+            if let c = self.allConversations.first(where:{$0.key == key && $0.coreSidecar == true}) {self.petCore.stop(c)}
+            else if self.desktopSession.preparing(key) {self.desktopSession.cancelPreparation(key)}
             else if self.running?.0.key == key {self.stop()}
         }
         ui.onNew = { [weak self] entry in self?.newConversation(entry:entry) }
@@ -214,8 +216,9 @@ final class ChatController {
         }
         pet.workspaceProvider = { [weak self] key in
             guard let self,let conversation = self.allConversations.first(where:{$0.key == key}) else {return nil}
-            return (conversation,self.running?.0.key == key || self.desktopSession.observedTurns.contains {conversation.threadID != nil && $0.threadID == conversation.threadID && $0.active})
+            return (conversation,self.inputState(conversation,kind:conversation.kind).executing)
         }
+        pet.onCoreSession = { [weak self] in self?.petCore.newSession() }
         pet.onReply = { [weak self] key in
             guard let self,let conversation = self.store.conversations.first(where:{$0.key == key}) else {return}
             self.selectConversation(conversation.key,entry:.composer)
@@ -250,9 +253,9 @@ final class ChatController {
             for conversation in self.store.conversations {
                 guard !conversation.external || !observed.contains(conversation.threadID ?? ""),
                       let turn = conversation.turns.max(by:{$0.date < $1.date}) else {continue}
-                let live = !conversation.external && self.running?.1 === turn
+                let live = conversation.coreSidecar == true ? self.petCore.isActive(conversation,turn:turn) : !conversation.external && self.running?.1 === turn
                 guard live || TaskOutcome.terminalStatuses.contains(turn.status) else {continue}
-                tasks.append(BubbleTaskSummary(key:turn.key,title:conversation.title,threadID:conversation.threadID,status:turn.status,start:turn.date,end:turn.completedAt,activity:live ? (turn.status == "waitingForApproval" ? TaskActivity.waiting(approval:true) : turn.status == "waitingForInput" ? TaskActivity.waiting(approval:false) : self.messagesState.currentActivity) : nil,connectionFailed:!live && turn.status != "completed" && CodexErrorMessage(turn.error)?.category == .network,directory:conversation.cwd,fileEdits:turn.fileEdits ?? []))
+                tasks.append(BubbleTaskSummary(key:turn.key,title:conversation.title,threadID:conversation.threadID,status:turn.status,start:turn.date,end:turn.completedAt,activity:live && conversation.coreSidecar != true ? (turn.status == "waitingForApproval" ? TaskActivity.waiting(approval:true) : turn.status == "waitingForInput" ? TaskActivity.waiting(approval:false) : self.messagesState.currentActivity) : nil,connectionFailed:!live && turn.status != "completed" && CodexErrorMessage(turn.error)?.category == .network,directory:conversation.cwd,fileEdits:turn.fileEdits ?? []))
             }
             // 去重只作用于实时任务行，不合并任何消息或历史卡片。
             tasks = Dictionary(grouping:tasks,by:{$0.threadID ?? $0.key}).values.compactMap {$0.max(by:{$0.start < $1.start})}
@@ -271,8 +274,10 @@ final class ChatController {
         }
         pet.onPreferencesChanged = { [weak self] in
             guard let self else {return}
-            self.store.setRecording(self.pet.preferences.bool("recordHistory")); self.refresh()
+            self.store.setRecording(self.pet.preferences.bool("recordHistory")); self.petCore.configure(); self.refresh()
         }
+        PetCoreMonitor.shared.retry = { [weak self] in self?.petCore.configure(retry:true) }
+        petCore.configure()
         refresh()
         DispatchQueue.main.async { [weak self] in self?.showWorkspace() }
     }
@@ -343,6 +348,8 @@ final class ChatController {
         if let conversation,conversation.external {
             state.sending = desktopSession.sending(conversation.key); state.unconfirmed = desktopSession.unconfirmed(conversation.key)
             state.desktopPreparing = desktopSession.preparing(conversation.key)
+            if (conversation.coreSidecar == true || pet.preferences.projectSendChannel == .core || petCore.hasSubmission(conversation)),
+               petCore.apply(to:&state,conversation:conversation) {return state}
             if pet.preferences.projectSendChannel == .accessibility {
                 state.modelNote = .viewInCodex
                 state.desktopReady = true
@@ -353,13 +360,16 @@ final class ChatController {
                 }
                 return state
             }
-            if pet.preferences.projectSendChannel == .modern {
+            if [.modern,.core].contains(pet.preferences.projectSendChannel) {
                 let target = desktopSession.target(conversation)
                 state.modelNote = .viewInCodex
                 state.replyMode = target?.mode == .start ? .start : nil
                 state.desktopReady = true
                 state.requiresCodexForSteering = state.executing && conversation.threadID != nil
                 state.replyNote = desktopSession.replyNote(conversation.key,turnID:target?.id)
+                if state.requiresCodexForSteering && pet.preferences.projectSendChannel == .core {
+                    state.replyNote = "本轮尚未连上项目 Hook，可在原会话插话"
+                }
                 if state.replyNote == nil && !state.requiresCodexForSteering {
                     state.replyNote = state.replyMode == .start ? L10n.text(.conversation,"chatController.inputState.text") : L10n.text(.conversation,"chatController.inputState.text.2")
                 }
@@ -407,11 +417,11 @@ final class ChatController {
     private func deleteHistory(_ key:String) {
         guard let conversation = allConversations.first(where:{$0.key == key}) else {return}
         guard running?.0 !== conversation else {showError(L10n.text(.conversation,"chatController.deleteHistory.error"),PetFailure(message:L10n.text(.conversation,"chatController.deleteHistory.message"))); return}
-        guard !desktopSession.sending(key) else {showError(L10n.text(.conversation,"chatController.deleteHistory.error"),PetFailure(message:L10n.text(.conversation,"chatController.deleteHistory.message.2"))); return}
+        guard !desktopSession.sending(key), !petCore.isBusy(conversation) else {showError(L10n.text(.conversation,"chatController.deleteHistory.error"),PetFailure(message:L10n.text(.conversation,"chatController.deleteHistory.message.2"))); return}
         do {
             if !unstartedConversations.contains(where:{$0 === conversation}) {try store.delete(conversation)}
             titleRequests.removeValue(forKey:key); ui.discardHistory(key); onHistoryDeleted(conversation)
-            desktopSession.forget(key)
+            desktopSession.forget(key); petCore.forget(conversation)
             pet.bubble.discardCards(conversation:key)
             unstartedConversations.removeAll {$0.key == key}
             recentComposerTargets = recentComposerTargets.filter {$0.value != key}
@@ -476,7 +486,12 @@ final class ChatController {
         guard !store.isReadOnly else {pet.showSettings(section:.advanced); return}
         guard let c = allConversations.first(where:{$0.key == key}),ui.targetKey(entry) == key else {return}
         let closeComposer = entry == .composer
-        if c.external {desktopSession.submit(text,to:c,entry:entry); return}
+        if c.external {
+            guard !closing, running == nil, !petCore.hasSubmission(c) else {return}
+            if (c.coreSidecar == true || pet.preferences.projectSendChannel == .core),
+               petCore.submit(text,to:c,entry:entry) {return}
+            desktopSession.submit(text,to:c,entry:entry); return
+        }
         let settings = ui.modelSettings(entry)
         guard running == nil && !closing && !settings.loading && settings.error == nil else{return}
         let modelParams: [String:Any]
@@ -660,7 +675,7 @@ final class ChatController {
     }
     func shutdown(_ completion: @escaping () -> Void) {
         closing = true; onFinishedShutdown = completion
-        desktopSession.stopQueueProcesses()
+        petCore.shutdown(); desktopSession.stopQueueProcesses()
         workspacePanel.hide()
         quotaCoordinator.cancel()
         if running != nil {

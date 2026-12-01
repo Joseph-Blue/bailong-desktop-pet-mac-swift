@@ -1,33 +1,34 @@
-# 白龙桌宠Swift · Dev 开发分支
+# 白龙桌宠Swift · SwiftUI 与 Rust 核心
 
-本分支（`joseph/dev`）维护 白龙桌宠Swift 的开发源码、架构文档与构建资源。开发版本见 [VERSION](VERSION)。
+本分支（`joseph/swiftui-rewrite`）用 SwiftUI 显示桌宠界面，用 Rust 核心连接 Codex 项目会话。开发版本见 [VERSION](VERSION)。
 
 普通用户请跳转 [main 主分支](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/tree/main) 以下载最新的正式版应用。
 
-本项目基于 [jingh12312-rgb（風-隐）的 GPT白龙娘动态桌宠](https://github.com/jingh12312-rgb/bailong-desktop-pet)（参考基线 `v0.5.1 / b102e73`），使用 Swift + AppKit 原生重写并独立维护。角色动画采用透明 HEVC（HEVC with Alpha）与 AVFoundation 解码，由 CPU／vImage 完成线性光缩放与色彩转换；界面采用原生 AppKit 分栏与液态玻璃材质。
+本项目基于 [jingh12312-rgb（風-隐）的 GPT白龙娘动态桌宠](https://github.com/jingh12312-rgb/bailong-desktop-pet)（参考基线 `v0.5.1 / b102e73`），使用 Swift + AppKit 原生重写并独立维护。角色动画采用透明 HEVC（HEVC with Alpha）与 AVFoundation 解码，由 CPU／vImage 完成线性光缩放与色彩转换；界面由 SwiftUI 和 AppKit 组成。
 
 本项目作者：**Joseph Blue（约瑟Blue）**。
 
-## Codex 最新版适配问题
-**⚠️ Codex 桌面端更新后（`26.1117.41037`）不再监听原有的本机 IPC 接口，导致桌宠打开指定 Codex 项目会话后，用户无法在桌宠 app 中提交回复/审批/问卷。
-详见 [Issue #2](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/issues/2)**
+## 连接 Codex
 
-**接收和记录消息、桌宠人设会话不受影响。**
+打开「设置 → 通用 → Codex 项目对话」，选择「Rust 核心」。「项目 Hook」菜单可以检查或登记所选仓库的七项 Hook。同一仓库的工作树共享登记。首次登记后，在该项目的 Codex 中打开 `/hooks` 信任命令，再回桌宠点「重新检查」。设置会分别显示核心是否在监听、Codex 发现几项、已有几项就绪。
 
-当前 dev 分支的最新源码，妥协方案是用 Codex 桌面端自带 CLI 的 queue （排队）恢复空闲会话的回复。排队（queue）消息会在原会话开启新一轮。任务执行中，桌宠暂时发不了插话（Steer）或排队（queue），得跳回 Codex 原窗口发。
+| 你要做什么 | 从桌宠操作 |
+| --- | --- |
+| 继续已有的空闲对话 | 在临时输入或历史里选择原对话并发送，消息进入该对话的队列。 |
+| 给正在执行的外部会话补一句 | 在同一个输入框发送。原会话的 Hook 会在工具结束或本轮收尾时取走补话，桌宠收到回执后清除对应草稿。 |
+| 在气泡中审批或答题 | 项目 Bash 命令审批和通过桌宠 MCP 发起的问卷可在气泡内处理。外部 Codex 的原生问卷仍在原窗口回答。 |
+| 让桌宠自己开一条项目会话 | 右键桌宠，选「新建 Codex 独立会话…」和工作目录。运行中可以直接插话、停止、审批和答原生问卷。关闭应用后，可在历史里继续该会话。 |
 
-新版通信方案下，项目问卷仍会在桌宠里提醒，但无法提交，不得已只能跳回codex桌面端处理。旧版通信方案，普通问卷仍可在气泡里答。审批可以试着接 PermissionRequest Hook，尝试后发现，必须主动运行一个脚本以获取权限……暂时放弃。dev 分支进行了修复尝试，但尚无关键性修复成果。
+项目 Hook 通过原宿主工作，适用于加载了这份配置的 Desktop、CLI 和 IDE。桌面队列、旧版 IPC 和 macOS 辅助功能也可在设置里手动选择。原窗口实测见[会话插话记录](codex-pet/Desktop会话插话实验.md)，MCP 入口见[核心协议](codex-pet/README.md)。
 
-开发体验糟糕，希望 openai 那边是个 bug，而不是 feature 😡
-
-有兴趣的朋友，可以试试 `joseph/dev` 开发分支的最新版源码，看看还有什么能抢救的可能或必要吧。
+构建应用需安装 Rust 1.89 或更高版本（含 Cargo），在仓库根目录运行 `./build.command`。脚本将核心、项目 Hook 安装脚本和 SwiftUI 主程序一起打进应用。
 
 ## 模块概览
 
 | 方向 | 核心实现 | 详细规范 |
 | --- | --- | --- |
 | 动画与吸边 | `CALayer` 直接呈现透明 HEVC 帧；默认 512×512、满帧、12 帧缓冲与 24 MiB 开头缓存，支持平滑过渡、杂点清理、左右边缘与刘海吸边。 | [动画与吸边](docs/来源与架构.md#current-animation) |
-| 会话与进展 | 内置人设对话（`codex app-server`）与外部项目会话（只读 SQLite + 桌面 IPC）通道隔离；2 秒气泡首行与任务概览共用进展标题和图标，第二行仅显示新增细节，相同内容不重复弹出，重连提示除外。 | [会话与任务](docs/来源与架构.md#current-tasks) |
+| 会话与进展 | 内置人设对话（`codex app-server`）与项目会话（Rust 核心、Hook 与只读历史）通道隔离；2 秒气泡首行与任务概览共用进展标题和图标，第二行仅显示新增细节，相同内容不重复弹出，重连提示除外。 | [会话与任务](docs/来源与架构.md#current-tasks) |
 | 气泡与窗口 | `NSGlassEffectView.contentView` 承载正文并补充非激活细微亮边；非激活面板保持前台应用输入焦点，支持卡片翻阅、审批问卷与输入窗四向避让。 | [气泡与显示](docs/来源与架构.md#current-bubble)、[输入与窗口](docs/来源与架构.md#current-windows) |
 | 历史与数据 | SQLite（schema 3）按需加载正文，提供每页 20 轮分页、全文搜索与关闭记录时的快照冻结；窗口关闭即释放排版缓存，各入口独立保留输入草稿。 | [历史与数据](docs/来源与架构.md#current-history) |
 | 额度与用量 | 按订阅档位展示 30 天额度或 5 小时／周额度、重置倒计时与重置卡；共用 `TokenDisclosureControl` 展开本轮及本机今日 Token 明细，支持可选运行内存 (RAM) 缓存与立即刷新。 | [额度与用量](docs/来源与架构.md#current-usage) |

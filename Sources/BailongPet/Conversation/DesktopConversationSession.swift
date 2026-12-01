@@ -101,7 +101,7 @@ final class DesktopConversationSession {
         let channel:ProjectSendChannel
         if let pending = desktopSending[key] {channel = pending.channel}
         else if desktopUnconfirmed.contains(key) {channel = unconfirmedSubmissions[key]?.channel ?? .legacy}
-        else {channel = preferences.projectSendChannel}
+        else {channel = preferences.projectSendChannel == .core ? .modern : preferences.projectSendChannel}
         if let note = desktopReplyNotes[key]?[channel] {return note}
         guard channel == .modern,let turnID,queuedAfterTurn[key] == turnID else {return nil}
         return L10n.text(.conversation,"desktopConversationSession.replyNote.text")
@@ -139,7 +139,7 @@ final class DesktopConversationSession {
         for conversation in conversations where conversation.external {refreshSettings(conversation)}
     }
     func refreshSettings(_ conversation:Conversation,force:Bool = false) {
-        guard preferences.projectSendChannel == .legacy,!isClosing(),let thread = conversation.threadID else {return}
+        guard conversation.coreSidecar != true, preferences.projectSendChannel == .legacy,!isClosing(),let thread = conversation.threadID else {return}
         let key = conversation.key
         guard !sending(key),desktopModelRequests[key] == nil,force || Date().timeIntervalSince(desktopModelChecked[key] ?? .distantPast) >= 5 else {return}
         if force {desktopSettings.removeValue(forKey:key); settingsReady.remove(key); desktopModelNotes.removeValue(forKey:key)}
@@ -172,7 +172,7 @@ final class DesktopConversationSession {
             submitUsingAccessibility(text,to:conversation,entry:entry,thread:thread,turn:target.id)
             return
         }
-        if preferences.projectSendChannel == .modern {
+        if [.modern, .core].contains(preferences.projectSendChannel) {
             if target.mode == .start {submitQueued(text,to:conversation,entry:entry,thread:thread,previousTurn:target.id)}
             return
         }

@@ -191,6 +191,7 @@ final class CodexConnection {
             let task = Process(), stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
             task.executableURL = try Self.executable(); executableURL = task.executableURL; task.arguments = ["app-server","--listen","stdio://"]
             var env = ProcessInfo.processInfo.environment
+            env["CODEX_PET_SIDECAR"] = "1"
             env["PATH"] = [task.executableURL!.deletingLastPathComponent().path, NSHomeDirectory()+"/.local/bin","/opt/homebrew/bin","/usr/local/bin",env["PATH"] ?? ""].joined(separator:":")
             task.environment = env; task.standardInput = stdin; task.standardOutput = stdout; task.standardError = stderr
             // 消费 stderr 防止子进程阻塞；不保存原始诊断流或用户对话日志。

@@ -50,6 +50,7 @@ final class PetController: NSObject, NSMenuDelegate {
     let preferences: PetPreferences
     let defaults: UserDefaults
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    var onCoreSession: () -> Void = {}
     var onComposer: () -> Void = {}
     var onDismissComposer: () -> Void = {}
     var onReply: (String) -> Void = {_ in}

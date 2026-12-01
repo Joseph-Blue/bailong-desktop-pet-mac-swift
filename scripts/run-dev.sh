@@ -8,6 +8,7 @@ source scripts/build-options.sh
 bailong_entry=dev; bailong_entry_command=run-dev.command
 bailong_parse_options "$@"
 source scripts/build-resources.sh
+source scripts/pet-core.sh
 bailong_read_source
 bailong_header "开发程序" "$target_arch" "$(bailong_source_label)"
 bailong_check_tools
@@ -24,6 +25,7 @@ dev_dir=".build/dev"
 binary="$dev_dir/BailongPetDev"
 bailong_check_output "$dev_dir"
 if (( bailong_check_only )); then bailong_ok "检查通过"; exit 0; fi
+bailong_build_pet_core "$dev_dir"
 dev_build_environment="$bailong_build_environment
 commit=$bailong_build_commit
 branch=$bailong_build_branch

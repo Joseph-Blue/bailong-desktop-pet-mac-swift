@@ -25,6 +25,7 @@ enum PetMenu {
             let child = NSMenu(title:title); item.submenu = child; menu.addItem(item); return child
         }
         menu.addItem(MenuAction(L10n.text(.app,"application.installMenuBar.menuItem.2"),symbol:"bubble.left.and.bubble.right") { [weak pet] in pet?.onComposer() })
+        menu.addItem(MenuAction("新建 Codex 独立会话…",symbol:"plus.bubble") { [weak pet] in pet?.onCoreSession() })
         menu.addItem(MenuAction(L10n.text(.app,"menu.history"),symbol:"book") { [weak pet] in pet?.onHistory(nil) })
         menu.addItem(MenuAction(L10n.text(.app,"menu.checkUsage"),symbol:AppIcons.quotaSymbol) { [weak pet] in pet?.soundOnce(); pet?.onQuota() })
         let codex = MenuAction(L10n.text(.app,"menu.openCodex")) {CodexConnection.openDesktop()}

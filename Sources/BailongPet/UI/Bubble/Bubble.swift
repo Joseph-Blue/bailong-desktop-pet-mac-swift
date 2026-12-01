@@ -647,7 +647,7 @@ final class Bubble {
         approvalReject.isHidden = approval == nil; approvalAllow.isHidden = approval == nil
         approvalReject.keyEquivalent = ""
         approvalAllow.keyEquivalent = ""
-        approvalReject.isEnabled = approval?.ready == true
+        approvalReject.isEnabled = approval?.ready == true && approval?.request.canReject == true
         approvalAllow.isEnabled = approval?.ready == true && approval?.request.canAllow == true
         approvalAllow.title = approval?.request.allowTitle ?? L10n.text(.tasks,"bubble.button.3")
         window.defaultButtonCell = nil
@@ -696,6 +696,7 @@ final class Bubble {
                     guard let self,let form = self.questionForm else {return}
                     self.onQuestionsSkipped?(form.skippedIDs); self.resolveQuestions(taskKey:self.questionTaskKey)
                 }
+                skipQuestion.title = questions.first?.skipsWholeForm == true ? "跳过问卷" : L10n.text(.tasks,"bubble.button.6")
                 previousQuestion.isHidden = false; skipQuestion.isHidden = false
                 previousQuestion.isEnabled = questionForm?.canGoBack == true; skipQuestion.isEnabled = questionForm?.canSkip == true
                 questionForm?.onSubmit = { [weak self] in self?.details.performClick(nil) }
@@ -745,7 +746,7 @@ final class Bubble {
         layout(bodyHeight:min(limit,naturalHeight))
     }
     private func submitApproval(_ allow:Bool) {
-        guard let form = approval,form.ready,!allow || form.request.canAllow else {return}
+        guard let form = approval,form.ready,(allow ? form.request.canAllow : form.request.canReject) else {return}
         let context = TerminalMonitor.active.flatMap { _ in relatedConversation.map {TerminalMonitor.context($0,turn:form.request.turn)} }
         if let context {TerminalMonitor.active?.write(.approval,context+L10n.text(.tasks,"desktopSync.attention.text")+(allow ? L10n.text(.tasks,"bubble.context.text") : L10n.text(.tasks,"bubble.context.text.2")))}
         form.isSubmitting = true; renderCard()

@@ -3,6 +3,7 @@ import Foundation
 let activeStatuses: Set<String> = ["pending","running","inProgress","waitingForApproval","waitingForInput"]
 final class Turn: Codable {
     var bodyReference = HistoryBodyReference()
+    var hookPromptShown = false, hookReplyShown = false
     var id: String? = nil
     var key: String = UUID().uuidString
     var status: String = "pending"
@@ -135,6 +136,7 @@ final class Conversation: Codable {
     var localTitle: String? = nil
     var cwd = ""
     var external = false
+    var coreSidecar: Bool?
     var historyMode = "legacy"
     var turns = [Turn]()
     var lastActivity:Date {
@@ -144,6 +146,7 @@ final class Conversation: Codable {
         let copy = Conversation()
         copy.key = key; copy.threadID = threadID; copy.modelProvider = modelProvider; copy.title = title; copy.localTitle = localTitle
         copy.createdWithChatGPT = createdWithChatGPT
+        copy.coreSidecar = coreSidecar
         copy.cwd = cwd; copy.external = external; copy.historyMode = historyMode
         copy.turns = turns.map {$0.snapshot()}
         return copy
@@ -284,6 +287,7 @@ final class HistoryStore {
             let oldTurns = Dictionary(uniqueKeysWithValues:(old?.turns ?? []).map {($0.key,$0)})
             let copy = Conversation()
             copy.key = c.key; copy.threadID = c.threadID; copy.modelProvider = c.modelProvider; copy.title = c.title; copy.localTitle = c.localTitle
+            copy.coreSidecar = c.coreSidecar
             copy.createdWithChatGPT = c.createdWithChatGPT
             copy.cwd = c.cwd; copy.external = c.external; copy.historyMode = c.historyMode
             var frozen = false
@@ -343,6 +347,7 @@ final class HistoryStore {
             copy.title = title; copy.localTitle = manual ? title : nil
         } else {
             let copy = Conversation(); copy.key = conversation.key; copy.threadID = conversation.threadID; copy.modelProvider = conversation.modelProvider
+            copy.coreSidecar = conversation.coreSidecar
             copy.createdWithChatGPT = conversation.createdWithChatGPT
             copy.cwd = conversation.cwd; copy.external = conversation.external; copy.historyMode = conversation.historyMode
             copy.title = title; copy.localTitle = manual ? title : nil

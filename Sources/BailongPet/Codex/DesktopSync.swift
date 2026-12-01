@@ -129,13 +129,13 @@ final class DesktopSync {
         self.chat = chat
         permissionHook.canPresent = { [weak chat] in
             guard let pet = chat?.pet else {return false}
-            return pet.preferences.projectSendChannel != .legacy && !pet.hidden && pet.preferences.allows(.attention)
+            return [.modern, .accessibility].contains(pet.preferences.projectSendChannel) && !pet.hidden && pet.preferences.allows(.attention)
         }
         chat.onHistoryDeleted = { [weak self] conversation in self?.forget(conversation) }
         timer = Timer.scheduledTimer(withTimeInterval:0.2,repeats:true) { [weak self] _ in self?.poll() }
     }
     private func configurePermissionHook(_ channel:ProjectSendChannel) {
-        let enabled = channel != .legacy
+        let enabled = channel == .modern || channel == .accessibility
         guard enabled != hookEnabled else {return}
         hookEnabled = enabled; hookStartError = nil
         guard enabled else {permissionHook.stop(); return}
@@ -161,10 +161,10 @@ final class DesktopSync {
         chat.checkTaskReminder(now:Date().timeIntervalSince1970)
         chat.refreshDesktopSettingsIfNeeded()
         guard !reading && !stopped else{return}; reading = true
-        let excluded = Set(chat.store.conversations.filter{!$0.external}.compactMap{$0.threadID}).union(chat.store.deletedThreads)
+        let excluded = Set(chat.store.conversations.filter{!$0.external || $0.coreSidecar == true}.compactMap{$0.threadID}).union(chat.store.deletedThreads)
         let watched = tracked.values.filter{running.contains($0.key)}
-        let unresolvedThreads = Set(chat.store.conversations.filter {$0.external && $0.turns.contains(where:{activeStatuses.contains($0.status)})}.compactMap(\.threadID))
-        let titleIDs = chat.store.recordsAutomatically && Date().timeIntervalSince(lastTitleSync) >= 5 ? chat.store.conversations.filter {$0.external && $0.localTitle == nil}.compactMap(\.threadID) : []
+        let unresolvedThreads = Set(chat.store.conversations.filter {$0.external && $0.coreSidecar != true && $0.turns.contains(where:{activeStatuses.contains($0.status)})}.compactMap(\.threadID))
+        let titleIDs = chat.store.recordsAutomatically && Date().timeIntervalSince(lastTitleSync) >= 5 ? chat.store.conversations.filter {$0.external && $0.coreSidecar != true && $0.localTitle == nil}.compactMap(\.threadID) : []
         let legacy = chat.pet.preferences.projectSendChannel == .legacy
         queue.async { [weak self] in
             guard let self else{return}
@@ -238,7 +238,7 @@ final class DesktopSync {
         let channelChanged = lastLegacyQuestions != nil && lastLegacyQuestions != legacyQuestions
         lastLegacyQuestions = legacyQuestions
         let now = Date().timeIntervalSince1970
-        let excluded = Set(chat.store.conversations.filter{!$0.external}.compactMap{$0.threadID}).union(chat.store.deletedThreads)
+        let excluded = Set(chat.store.conversations.filter{!$0.external || $0.coreSidecar == true}.compactMap{$0.threadID}).union(chat.store.deletedThreads)
         let currentActive = Set(values.filter {$0.isLatest && activeStatuses.contains($0.status)}.map(\.key))
         for key in running.subtracting(currentActive) {
             if tracked[key]?.attention != nil {chat.pet.bubble.resolveQuestions(taskKey:key)}
@@ -322,14 +322,14 @@ final class DesktopSync {
             tracked[key] = value
             if previous == nil {noticedAt[key] = now}
             if previous?.activity != value.activity {changedAt[key] = now}
-            if active && value.attention == nil && !value.status.hasPrefix("waiting"),
+            if active && !turn.hookPromptShown && value.attention == nil && !value.status.hasPrefix("waiting"),
                previous == nil || previous?.receivedText != value.receivedText {
                 chat.showUserMessage(value.receivedText ?? "",in:conversation,timing:.init(start:turn.date,key:key),messageID:"task-received")
             }
             if different {
                 if value.activity == nil || !active {chat.pet.bubble.removeActivity(taskKey:key)}
                 if active && previousAttention != nil && value.attention == nil {chat.pet.bubble.resolveQuestions(taskKey:key)}
-                if value.alert.isEmpty && !value.status.hasPrefix("waiting") && chat.pet.bubble.purpose == .attention && chat.pet.bubble.relatedConversation == conversation.key {
+                if !chat.petCore.hasCard(thread:value.logical,turn:value.turn) && value.alert.isEmpty && !value.status.hasPrefix("waiting") && chat.pet.bubble.purpose == .attention && chat.pet.bubble.relatedConversation == conversation.key {
                     chat.pet.bubble.hide()
                 }
                 fingerprints[key] = value.fingerprint; changedAt[key] = now
@@ -342,7 +342,12 @@ final class DesktopSync {
                 }
                 turn.fileEdits = value.fileEdits
                 turn.tokenUsage = value.tokenUsage; turn.tokenUsageError = value.tokenUsageError
-                turn.status = value.status; turn.messages = value.messages; turn.final = value.final; turn.steps = value.attention?.isSensitive == true ? "" : value.alert.isEmpty ? value.step : value.alert; turn.error = value.error; changed = true
+                turn.status = value.status; turn.messages = value.messages
+                if !turn.hookReplyShown || !value.final.isEmpty {
+                    if turn.final != value.final {turn.hookReplyShown = false}
+                    turn.final = value.final
+                }
+                turn.steps = value.attention?.isSensitive == true ? "" : value.alert.isEmpty ? value.step : value.alert; turn.error = value.error; changed = true
             }
             if different {
                 // 保留消息边界；一次轮询读到多条也逐条入卡，同一 item 的流式变化原地更新。
@@ -374,7 +379,7 @@ final class DesktopSync {
                    TaskReminderClock.isDue(now:now,lastProgress:changedAt[key] ?? now,lastNotice:noticedAt[key] ?? now,interval:chat.pet.preferences.number("taskReminderMinutes")*60),
                    chat.showTaskReminder(conversation:conversation,start:turn.date,key:key) {noticedAt[key] = now}
                 let repeatDue = now-(noticedAt[key] ?? now) >= 300
-                if !skippedAll && (different || repeatDue || questionModeChanged) {
+                if !skippedAll && !chat.petCore.hasCard(thread:value.logical,turn:value.turn) && (different || repeatDue || questionModeChanged) {
                     let quiet = now-(changedAt[key] ?? now) >= 90
                     let question = DesktopQuestionNotice(value.attention,channel:channel,submit:{ [weak self] answers,completion in
                         self?.submitAnswers(value,answers:answers,completion:completion)
@@ -396,6 +401,7 @@ final class DesktopSync {
                     let failure = value.status != "completed" && CodexErrorMessage(value.error) != nil ? AppFailure.codex(value.error) : nil
                     let completedAt = value.completed.flatMap {$0 > 0 ? Date(timeIntervalSince1970:$0) : nil}
                     let body = failure?.message ?? TaskOutcome.body(status:value.status,error:value.error,final:value.resultText)
+                    if value.status == "completed" && turn.hookReplyShown && (value.resultText.isEmpty || value.resultText == turn.final) {continue}
                     chat.pet.say(chat.pet.preferences.taskResultLine(value.status),body:body,kind:"task",thread:conversation.key,
                         resetText:true,purpose:value.status == "completed" ? .result : .attention,personalizeTitle:false,
                         timing:.init(start:value.started > 0 ? Date(timeIntervalSince1970:value.started) : nil,

@@ -8,6 +8,7 @@ source scripts/build-options.sh
 bailong_entry=app; bailong_entry_command=build.command
 bailong_parse_options "$@"
 source scripts/build-resources.sh
+source scripts/pet-core.sh
 phase_count=4
 if (( bailong_build_dmg )); then
     source scripts/build-dmg.sh
@@ -31,6 +32,7 @@ fi
 bailong_check_output "$output"
 if (( bailong_check_only )); then bailong_ok "检查通过"; exit 0; fi
 mkdir -p ".build/$target_arch" .build/module-cache
+bailong_build_pet_core ".build/$target_arch"
 bailong_phase_begin "1/$phase_count" "编译主程序"
 bailong_compile "$bailong_swiftc" $bailong_sdk_flags -O -whole-module-optimization -swift-version 5 -target "$target_arch-apple-macosx14.0" \
     -module-cache-path .build/module-cache $swift_sources \
@@ -50,6 +52,8 @@ bailong_phase_begin "3/$phase_count" "组装应用与资源"
 {
 mkdir -p "$staging/Contents/MacOS" "$staging/Contents/Resources/outputs/白龙桌宠素材"
 cp ".build/$target_arch/BailongPet" "$staging/Contents/MacOS/BailongPet"
+install -m 755 ".build/$target_arch/codex-pet-core" "$staging/Contents/MacOS/codex-pet-core"
+install -m 644 codex-pet/install-hooks.py "$staging/Contents/Resources/install-hooks.py"
 "$bailong_resource_tool" copy-app "$bailong_resource_manifest" "$PWD/local-assets" "$staging/Contents/Resources"
 cp "${bailong_provider_icons[@]}" "$staging/Contents/Resources/"
 cp VERSION THIRD-PARTY-NOTICES.md "$staging/Contents/Resources/"
@@ -105,6 +109,7 @@ bailong_phase_end
 bailong_phase_begin "4/$phase_count" "本地签名并保存应用"
 {
 codesign --force --sign - "$helper"
+codesign --force --sign - "$staging/Contents/MacOS/codex-pet-core"
 codesign --force --sign - "$staging"
 # 输出目录按版本隔离，只组装原生运行资源。
 if [[ -d "$app" ]]; then rm -rf "$app"; fi

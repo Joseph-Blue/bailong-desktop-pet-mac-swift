@@ -42,13 +42,13 @@ private struct QuestionPage: View {
                             }
                         }.fixedSize(horizontal: false, vertical: true).tag(Optional(index))
                     }
-                    Text(L10n.text(.tasks, "questionForm.title")).tag(Optional(question.options.count))
+                    if question.allowsOther {Text(L10n.text(.tasks, "questionForm.title")).tag(Optional(question.options.count))}
                 }
                 .labelsHidden().pickerStyle(.radioGroup).disabled(!choices.enabled)
             }
-            QuestionInput(box: editor)
-                .id(question.id)
-                .frame(height: 80 * scale)
+            if question.options.isEmpty || question.allowsOther {
+                QuestionInput(box: editor).id(question.id).frame(height: 80 * scale)
+            }
         }
         .font(.system(size: fontSize))
         .padding(.horizontal, 5 * scale)
@@ -179,6 +179,9 @@ final class QuestionForm: NSView {
     func previousPage() { if canGoBack { navigate(to: currentIndex - 1) } }
     func skipPage() {
         guard canSkip else { return }
+        if questions[currentIndex].skipsWholeForm {
+            skippedIDs = Set(questions.map(\.id)); onSkipAll(); return
+        }
         skippedIDs.insert(questions[currentIndex].id)
         choices.skipped = true
         if !isLast { navigate(to: currentIndex + 1) }

@@ -1,7 +1,7 @@
 import AppKit
 
 enum ProjectSendChannel:String, CaseIterable {
-    case modern, legacy, accessibility
+    case core, modern, legacy, accessibility
 
     static let key = "projectSendChannel"
     static let group = L10n.text(.settings,"projectSendChannel.group")
@@ -9,11 +9,11 @@ enum ProjectSendChannel:String, CaseIterable {
     static let legacyVersion = "26.1111.21308"
     static let modernVersion = "26.1117.41037"
     static let modernSeries = "26.1117"
-    static let help = L10n.format(.settings,"projectSendChannel.help",String(describing:modernSeries),String(describing:modernVersion),String(describing:modernSeries),String(describing:legacyVersion))
+    static let help = L10n.text(.settings,"projectSendChannel.help")
     static func recommended(for version:String?) -> Self {
         guard let version,let current = SemanticVersion(version),
-              let cutoff = SemanticVersion(modernSeries+".0") else {return .modern}
-        return current < cutoff ? .legacy : .modern
+              let cutoff = SemanticVersion(modernSeries+".0") else {return .core}
+        return current < cutoff ? .legacy : .core
     }
     var title:String {L10n.text(.settings,"projectSendChannel.option."+rawValue)}
     static var options:[(String,String)] {allCases.map {($0.rawValue,$0.title)}}
@@ -136,7 +136,7 @@ final class PetPreferences {
         "showDiagnostics":false,"diagnosticsPinned":true,"preloadWholeAnimation":false,"animationBufferFrames":12,"animationQuality":"512","animationFPSLimit":"full","animationOpeningCache":true,
         "animationSmoothTransition":true,"animationEdgeCleanup":true,"quotaCacheEnabled":false,"quotaCacheSeconds":60.0,
         "rememberPosition":true,"preferredDisplay":"","autoFullscreen":true,BrowserSearchEngine.key:BrowserSearchEngine.defaultEngine.rawValue,
-        ProjectSendChannel.key:ProjectSendChannel.modern.rawValue,
+        ProjectSendChannel.key:ProjectSendChannel.core.rawValue,
         "ownerName":"","customAddress":"","petName":L10n.text(.settings,"identity.names.4"),
         "greetingTemplate":L10n.text(.dialogue,"dialogue.greetingTemplate"),"customLines":[String:String](),"randomWorkingLines":true,
         "taskProgressTemplate":L10n.text(.dialogue,"dialogue.taskProgressTemplate"),"taskUpdateTemplate":L10n.text(.dialogue,"dialogue.taskUpdateTemplate"),"taskSuccessTemplate":L10n.text(.dialogue,"dialogue.taskSuccessTemplate"),
@@ -176,7 +176,7 @@ final class PetPreferences {
     }
     var usesGlass: Bool {Self.glassAvailable && string("bubbleMaterial") == "glass"}
     private(set) var desktopVersion:CodexConnection.DesktopVersion?
-    private var automaticChannel:ProjectSendChannel = .modern
+    private var automaticChannel:ProjectSendChannel = .core
     var projectChannelHint:String {
         let current = desktopVersion.map {L10n.text(.settings,"preferences.petPreferences.text.4")+$0.display} ?? L10n.text(.settings,"preferences.petPreferences.text.5")
         return current+L10n.text(.settings,"preferences.petPreferences.text.6")+automaticChannel.title+"」。"
@@ -188,7 +188,7 @@ final class PetPreferences {
         automaticChannel = ProjectSendChannel.recommended(for:version?.number)
         notify([ProjectSendChannel.key])
     }
-    var projectSendChannel:ProjectSendChannel {ProjectSendChannel(rawValue:string(ProjectSendChannel.key)) ?? .modern}
+    var projectSendChannel:ProjectSendChannel {ProjectSendChannel(rawValue:string(ProjectSendChannel.key)) ?? .core}
     static let choices = ["approvalButtonOrder":["rejectLeft","allowLeft"],"bubbleMaterial":["glass","plain"],"animationQuality":["auto","720","512","384","256"],"animationFPSLimit":["full","20","15"],"sendShortcut":SendShortcut.allCases.map(\.rawValue),"movementRange":["still","nearby","screen"],
         "appearanceMode":AppAppearance.choices.map(\.0),"accentStyle":AppAccent.choices.map(\.0),
         TokenCountFormat.key:TokenCountFormat.allCases.map(\.rawValue),GitStatusStyle.key:GitStatusStyle.allCases.map(\.rawValue),BrowserSearchEngine.key:BrowserSearchEngine.allCases.map(\.rawValue),

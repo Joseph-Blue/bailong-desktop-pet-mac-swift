@@ -14,6 +14,8 @@ struct TaskQuestion: Equatable {
     let prompt: String
     let options: [TaskQuestionOption]
     var id: String = ""
+    var allowsOther = true
+    var skipsWholeForm = false
 }
 struct TaskAttention {
     let kind: TaskAttentionKind

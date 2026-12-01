@@ -4,9 +4,10 @@
 "projectSendChannel.group" = "Codex 项目对话";
 "projectSendChannel.settingTitle" = "Codex 桌面端通信方式";
 /* 参数 %1$@ = modernSeries；%2$@ = modernVersion；%3$@ = modernSeries；%4$@ = legacyVersion */
-"projectSendChannel.help" = "新版（推荐）\n适配新版 Codex 桌面端，使用新的会话通信机制。%1$@ 系列起默认选用，适配基准为 %2$@。\n\n旧版（兼容）\n沿用原有 IPC 通信机制，适用于仍支持该接口的旧版 Codex 桌面端。%3$@ 之前默认选用，适配基准为 %4$@。\n\n辅助功能\n打开所选原会话，在聊天框中填入文字并点击当前提交按钮。执行中的消息按 Codex 自身设置处理。首次使用需在 macOS 授权。\n\n默认按桌面端版本选择。手动切换后保留选择。恢复本页默认值后重新自动选择。";
-"projectSendChannel.option.modern" = "新版（推荐）";
-"projectSendChannel.option.legacy" = "旧版（兼容）";
+"projectSendChannel.help" = "Rust 核心接收项目 Hook。执行中可在工具结束或本轮收尾时补话，空闲时发送到原会话队列。\n\n队列用于空闲对话。旧版 IPC 适用于仍支持该接口的 Codex。辅助功能会打开原会话，在输入框中提交文字。\n\n手动选择会保留。恢复默认值后按 Codex 版本选择。";
+"projectSendChannel.option.core" = "Rust 核心";
+"projectSendChannel.option.modern" = "队列";
+"projectSendChannel.option.legacy" = "旧版 IPC";
 "projectSendChannel.option.accessibility" = "辅助功能";
 "preferences.playbackSettingsError.text" = "播放设置「";
 "preferences.playbackSettingsError.text.2" = "」无效。";

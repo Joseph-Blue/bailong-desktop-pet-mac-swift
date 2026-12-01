@@ -79,7 +79,7 @@ struct SettingsSearchEntry {
         add(.general,L10n.text(.settings,"search.add.text.13"),titleKeys:["search.add.text.14"],L10n.text(.settings,"search.add.text.15"))
         add(.general,L10n.text(.settings,"search.add.text.13"),titleKeys:["search.add.text.16"],L10n.text(.settings,"search.add.text.17"))
         add(.general,BrowserSearchEngine.group,[BrowserSearchEngine.settingTitle],L10n.text(.settings,"search.add.text.18") + BrowserSearchEngine.options.map(\.1).joined(separator:" "))
-        add(.general,ProjectSendChannel.group,[ProjectSendChannel.settingTitle],L10n.format(.settings,"search.add.text.19",String(describing:ProjectSendChannel.legacyVersion),String(describing:ProjectSendChannel.modernVersion)) + ProjectSendChannel.options.map(\.1).joined(separator:" "))
+        add(.general,ProjectSendChannel.group,[ProjectSendChannel.settingTitle,"项目 Hook","核心连接"],L10n.format(.settings,"search.add.text.19",String(describing:ProjectSendChannel.legacyVersion),String(describing:ProjectSendChannel.modernVersion)) + ProjectSendChannel.options.map(\.1).joined(separator:" "))
         add(.identity,L10n.text(.settings,"identity.templatePreview.text"),titleKeys:["identity.names","identity.names.3","identity.names.5"],L10n.text(.settings,"search.add.text.24"))
         add(.identity,L10n.text(.settings,"identity.templatePreview.text.2"),titleKeys:["identity.greetingPreview"],L10n.text(.settings,"search.add.text.27"))
         add(.identity,L10n.text(.settings,"identity.workingLineEditTarget.text"),titleKeys:["identity.randomWorkingLines.title"],L10n.text(.settings,"search.add.text.30"))

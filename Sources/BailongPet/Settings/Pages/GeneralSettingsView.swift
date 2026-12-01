@@ -72,6 +72,7 @@ struct GeneralSettingsView: View {
                                    selection:preferences.choiceBinding(ProjectSendChannel.key)).fixedSize()
                 }
             }
+            if preferences.projectSendChannel == .core {PetCoreSettingsView()}
         } header: { Label(ProjectSendChannel.group, systemImage: "bubble.left.and.bubble.right").id(ProjectSendChannel.group) }
     }
 

@@ -4,6 +4,8 @@
 
 ## 项目与分支
 
+- `joseph/swiftui-rewrite` 在原生桌宠中使用 `codex-pet/` 的 Rust 会话核心；`joseph/codex-pet-core` 保留独立核心开发线。此分支的应用入口为根目录 `build.command`。
+
 - 本工程为 Swift + AppKit 原生实现，公开仓库为 `Joseph-Blue/bailong-desktop-pet-mac-swift`。开发版本以根目录 [VERSION](VERSION) 为唯一来源，正式版信息见 [README](README.md)。
 - 开发分支为 `joseph/dev`（跟踪 `origin/joseph/dev`）；`main` 保留正式版源码与用户文档，不自动合并、变基或覆盖。
 - 相邻 Python 工程 `../bailong-desktop-pet`（基线 `v0.5.1 / b102e73`）仅作行为对照：按需只读对应函数，不整仓复制、不修改参考仓库、不运行 Windows 可执行文件。

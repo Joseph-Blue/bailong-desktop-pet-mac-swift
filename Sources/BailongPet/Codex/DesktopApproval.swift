@@ -8,8 +8,14 @@ struct DesktopApproval {
     struct DetailSection {let key:String, title:String, text:String, codeLanguage:String?}
     let detailSections:[DetailSection]
     private var hookDecision:((DesktopPermissionHook.Decision?)->Bool)?
-    var isHook:Bool {hookDecision != nil}
-    func handoffToCodex() {_ = hookDecision?(nil)}
+    private var coreDecision: ((String, @escaping (Error?) -> Void) -> Void)?
+    private var coreChoices = [String]()
+    var canReject: Bool {coreDecision == nil || coreChoices.contains("deny") || coreChoices.contains("cancel")}
+    var isHook:Bool {hookDecision != nil || coreChoices.contains("host")}
+    func handoffToCodex() {
+        if coreChoices.contains("host") {coreDecision?("host", { _ in })}
+        else {_ = hookDecision?(nil)}
+    }
     let canAllow:Bool
     var identity:String {source+":"+thread+":"+turn+":"+String(describing:requestID)}
     var allowTitle:String {method == "item/permissions/requestApproval" ? L10n.text(.tasks,"desktopApproval.handoffToCodex.text") : L10n.text(.tasks,"desktopApproval.handoffToCodex.text.2")}
@@ -52,8 +58,29 @@ struct DesktopApproval {
         if let reason = hook.reason,!reason.isEmpty {sections.append(.init(key:"description",title:L10n.text(.tasks,"desktopApproval.labels"),text:reason,codeLanguage:nil))}
         detailSections = sections; details = sections.map {$0.title+"\n"+$0.text}.joined(separator:"\n\n")
     }
+    init(core frame: PetCoreFrame, thread: String, turn: String, card: String,
+         choices: [String], decide: @escaping (String, @escaping (Error?) -> Void) -> Void) {
+        self.thread = thread; self.turn = turn; source = "codex-pet-core"; requestID = card
+        coreDecision = decide; coreChoices = choices; canAllow = choices.contains("allow")
+        let detail = frame["detail"] as? PetCoreFrame ?? frame
+        params = detail
+        method = frame["method"] as? String ?? "Bash"
+        let labels = [("reason","原因"), ("command","命令"), ("cwd","工作目录"), ("changes","文件修改"),
+                      ("grantRoot","授权目录"), ("permissions","权限"), ("network","网络")]
+        detailSections = labels.compactMap { key, title in
+            guard let value = detail[key], !(value is NSNull) else {return nil}
+            if let string = value as? String {return DetailSection(key:key,title:title,text:string,codeLanguage:key == "command" ? "shell" : nil)}
+            guard let data = try? JSONSerialization.data(withJSONObject:value, options:[.prettyPrinted,.sortedKeys,.fragmentsAllowed]) else {return nil}
+            return DetailSection(key:key,title:title,text:String(decoding:data,as:UTF8.self),codeLanguage:"json")
+        }
+        details = detailSections.map {$0.title+"\n"+$0.text}.joined(separator:"\n\n")
+    }
     // 用户明确点击后才调用；新连接读取原 owner 的最新快照，再提交完全相同的请求。
     func submit(allow:Bool,completion:@escaping (Error?) -> Void) {
+        if let coreDecision {
+            coreDecision(allow ? "allow" : coreChoices.contains("deny") ? "deny" : "cancel", completion)
+            return
+        }
         if let hookDecision {
             let sent = hookDecision(allow ? .allow : .deny)
             completion(sent ? nil : PetFailure(message:L10n.text(.tasks,"desktopApproval.submit.message")))
