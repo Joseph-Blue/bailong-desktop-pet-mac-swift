@@ -233,6 +233,10 @@ final class PetCoreSessions {
                     chat.scheduleSave()
                 }
                 chat.desktopSession.onSubmitted(c.key,p.text,p.entry)
+                if event == "queued", !r.sidecar, let threadID = UUID(uuidString:thread),
+                   let receipt = (f["receipt"] as? String).flatMap(UUID.init(uuidString:)) {
+                    DesktopQueue.wake(threadID,receipt:receipt)
+                }
             default: return
             }
         }

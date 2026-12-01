@@ -3,6 +3,8 @@ import Darwin
 
 // Queue 只接纳文本。轮次仍由已加载原会话的桌面端启动和控制。
 enum DesktopQueue {
+    private static let wakeRoute = URL(string:"codex://threads/wake")!
+
     enum Waiting:LocalizedError {
         case desktop, queue
         var errorDescription:String? {
@@ -28,7 +30,9 @@ enum DesktopQueue {
                         store:URL(fileURLWithPath:root,isDirectory:true).standardizedFileURL)
         }
 
-        func requireAvailableQueue(for thread:UUID) throws {
+        // 返回当前桌面端是否持有这条会话的写锁。
+        @discardableResult
+        func requireAvailableQueue(for thread:UUID) throws -> Bool {
             let queue = store.appendingPathComponent("queue_1.sqlite")
             guard try Self.processes(using:queue).contains(where:belongsToDesktop) else {
                 throw Waiting.queue
@@ -36,9 +40,11 @@ enum DesktopQueue {
             // 队列由各客户端共享。仅目标线程的写锁文件涉及本次投递。
             let lock = store.appendingPathComponent("thread-writer-locks")
                 .appendingPathComponent(thread.uuidString.lowercased()+".lock")
-            guard try Self.processes(using:lock).allSatisfy(belongsToDesktop) else {
+            let writers = try Self.processes(using:lock)
+            guard writers.allSatisfy(belongsToDesktop) else {
                 throw PetFailure(message:L10n.text(.conversation,"desktopQueue.requireAvailableQueue.message"))
             }
+            return !writers.isEmpty
         }
 
         private static func processes(using file:URL) throws -> Set<pid_t> {
@@ -101,6 +107,49 @@ enum DesktopQueue {
             }
         }
         probe(nil)
+    }
+
+    static func wake(_ thread:UUID,receipt:UUID,destination:Destination? = nil) {
+        DispatchQueue.global(qos:.userInitiated).async {
+            do {
+                let target = try destination ?? Destination.running()
+                let ownsWriter = try target.requireAvailableQueue(for:thread)
+                let id = thread.uuidString.lowercased()
+                // Rust 的项目 Hook 也可来自终端。核对实际收件队列及线程归属。
+                if destination == nil {
+                    guard try ownsWriter || DesktopHistoryReader.createdInDesktop(id,store:target.store) else {return}
+                    let queue = try ReadDatabase(target.store.appendingPathComponent("queue_1.sqlite").path)
+                    guard try !queue.rows("SELECT 1 FROM queued_items WHERE id=? AND thread_id=?",
+                                          [receipt.uuidString.lowercased(),id]).isEmpty else {return}
+                }
+                DispatchQueue.main.async {
+                    guard target.app.bundleIdentifier == "com.openai.codex",!target.app.isTerminated,
+                          let bundle = target.app.bundleURL else {
+                        reportWake(thread,error:Waiting.desktop)
+                        return
+                    }
+                    let configuration = NSWorkspace.OpenConfiguration()
+                    configuration.activates = false
+                    configuration.addsToRecentItems = false
+                    configuration.promptsUserIfNeeded = false
+                    configuration.allowsRunningApplicationSubstitution = false
+                    let url = wakeRoute.appendingPathComponent(id)
+                    NSWorkspace.shared.open([url],withApplicationAt:bundle,configuration:configuration) { _,error in
+                        reportWake(thread,error:error)
+                    }
+                }
+            } catch {reportWake(thread,error:error)}
+        }
+    }
+
+    private static func reportWake(_ thread:UUID,error:Error?) {
+        guard let monitor = TerminalMonitor.active else {return}
+        let context = TerminalMonitor.context(thread.uuidString.lowercased())+"  "
+        if let error {
+            monitor.write(.desktopQueue,context+L10n.text(.conversation,"desktopQueue.wake.failed")+TerminalMonitor.errorCode(error),.warning)
+        } else {
+            monitor.write(.desktopQueue,context+L10n.text(.conversation,"desktopQueue.wake.sent"))
+        }
     }
 
     static func receipt(_ data:Data,thread:UUID) -> UUID? {

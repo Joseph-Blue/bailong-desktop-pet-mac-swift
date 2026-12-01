@@ -282,7 +282,8 @@ final class DesktopConversationSession {
                     guard let self,isCurrent() else {return}
                     self.queueProcesses.removeValue(forKey:key)
                     self.desktopSending.removeValue(forKey:key)
-                    self.applyQueueReceipt(result,to:key,after:previousTurn,request:request,text:text,entry:entry,trace:trace)
+                    self.applyQueueReceipt(result,to:key,thread:threadID,destination:destination,after:previousTurn,
+                                           request:request,text:text,entry:entry,trace:trace)
                 }
             } catch {
                 self.desktopSending.removeValue(forKey:key)
@@ -304,14 +305,15 @@ final class DesktopConversationSession {
                                  isCurrent:isCurrent,completion:submitWhenReady)
         }
     }
-    func applyQueueReceipt(_ result:Result<UUID,Error>,to key:String,after previousTurn:String,request:UUID,
-                           text:String,entry:ChatEntry,trace:TerminalMonitor.Send?) {
+    private func applyQueueReceipt(_ result:Result<UUID,Error>,to key:String,thread:UUID,destination:DesktopQueue.Destination,
+                                   after previousTurn:String,request:UUID,text:String,entry:ChatEntry,trace:TerminalMonitor.Send?) {
         switch result {
         case .success(let id):
             trace?.step(L10n.text(.conversation,"desktopConversationSession.id.text")+TerminalMonitor.tag(id.uuidString),.success)
             desktopReplyNotes[key]?[.modern] = nil
             queuedAfterTurn[key] = previousTurn
             onSubmitted(key,text,entry)
+            DesktopQueue.wake(thread,receipt:id,destination:destination)
         case .failure(let error):
             trace?.step(L10n.text(.conversation,"desktopConversationSession.error.text"),.warning)
             desktopReplyNotes[key,default:[:]][.modern] = error.localizedDescription

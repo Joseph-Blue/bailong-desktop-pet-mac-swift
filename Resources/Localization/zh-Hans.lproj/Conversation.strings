@@ -109,6 +109,8 @@
 "desktopQueue.running.message" = "请在一个 Codex 桌面端中打开原会话。";
 "desktopQueue.requireAvailableQueue.message" = "当前桌面端以外的进程正在使用这条会话的写入锁。";
 "desktopQueue.probe.message" = "Codex 桌面端已退出。";
+"desktopQueue.wake.sent" = "已向 Codex 桌面端提交队列唤醒链接";
+"desktopQueue.wake.failed" = "队列唤醒链接投递失败 · ";
 /* 参数 %1$@ = status */
 "desktopQueue.submit.text" = "队列命令被信号 %1$@ 结束。";
 "desktopQueue.submit.text.2" = "回执未匹配目标会话。";
