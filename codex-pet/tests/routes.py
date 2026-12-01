@@ -34,7 +34,7 @@ def fake_server():
         if m == "initialize":
             send({"id": i, "result": {}})
         elif m == "thread/start":
-            send({"id": i, "result": {"thread": {"id": T}}})
+            send({"id": i, "result": {"thread": {"id": T}, "model":"host-model", "reasoningEffort":"high", "serviceTier":"priority"}})
         elif m == "thread/resume":
             assert p["threadId"] == T
             send({"id":i, "result":{"thread":{"id":T, "turns":[]}}})
@@ -42,6 +42,9 @@ def fake_server():
             assert p["threadId"] == T and p["input"][0]["text"] == "start"
             send({"id": i, "result": {"turn": {"id": U}}})
             notify("turn/started", turn={"id": U})
+            changes = [{"path":"math.swift","kind":{"type":"add"},"diff":"line one\nline two\n"}]
+            notify("item/fileChange/patchUpdated", turnId=U, itemId="edit", changes=changes)
+            notify("item/completed", turnId=U, item={"id":"edit","type":"fileChange","status":"completed"})
             request(15, "item/commandExecution/requestApproval", command="pwd", availableDecisions=["decline", "accept"])
             request("15", "item/tool/requestUserInput", questions=[{"id": "q", "question": "选哪一个？", "options": [{"label": "甲"}]}])
             request(16, "item/tool/requestUserInput", questions=[{"id": "q", "question": "secret prompt", "isSecret": True}])
@@ -208,8 +211,14 @@ class Routing(unittest.TestCase):
 
         hook(None, "SessionStart", model="gpt-6.2-astra")
         self.assertEqual(hub.take(event="session", thread=thread, turn=None)["model"], "gpt-6.2-astra")
-        hook(turn, "UserPromptSubmit", model="gpt-6.2-sol")
-        self.assertEqual(hub.take(event="session", thread=thread, turn=turn)["model"], "gpt-6.2-sol")
+        transcript = Path(self.tmp.name, "sessions", f"rollout-fixture-{thread}.jsonl")
+        transcript.parent.mkdir()
+        transcript.write_text(json.dumps({"type":"turn_context","payload":{"turn_id":turn,"effort":"high","model":"gpt-6.2-sol"}}) + "\n")
+        hook(turn, "UserPromptSubmit", model="gpt-6.2-sol", transcript_path=str(transcript), service_tier="priority")
+        snapshot = hub.take(event="session", thread=thread, turn=turn)
+        self.assertEqual((snapshot["model"], snapshot["reasoningEffort"], snapshot["serviceTier"]), ("gpt-6.2-sol","high","priority"))
+        hook(turn, "PostToolUse", service_tier="ultrafast")
+        self.assertEqual(hub.take(event="sessionModel", thread=thread, turn=turn)["serviceTier"], "ultrafast")
         hook(turn, "PostToolUse", model="gpt-6.2-astra")
         self.assertEqual(hub.take(event="sessionModel", thread=thread, turn=turn)["model"], "gpt-6.2-astra")
         hook(turn, "Stop")
@@ -286,9 +295,12 @@ class Routing(unittest.TestCase):
         fake.chmod(0o700)
         self.env["CODEX_PET_CLI"] = str(fake)
         pet = self.port("sidecar",self.tmp.name)
-        pet.take(event="session",thread=T,phase="ready")
+        ready = pet.take(event="session",thread=T,phase="ready")
+        self.assertEqual((ready["reasoningEffort"],ready["serviceTier"]),("high","priority"))
         pet.send(action="reply",clientRequest="initial",thread=T,turn=None,text="start")
         pet.take(event="submitted",clientRequest="initial")
+        change = pet.take(event="fileChange",thread=T,turn=U,item="edit")
+        self.assertEqual(change["changes"][0]["diff"], "line one\nline two\n")
         approval=pet.take(event="card",kind="approval")
         question=pet.take(event="card",kind="question")
         self.assertEqual(question["questions"][0]["id"], "q")

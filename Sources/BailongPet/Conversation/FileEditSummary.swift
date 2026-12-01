@@ -63,3 +63,20 @@ struct FileEditSummary:Codable,Equatable {
         return inHunk || diff.isEmpty ? result : nil
     }
 }
+
+// 一个轮次内按工具项替换重放事件，并共用补丁预算。
+final class TurnFileChanges {
+    private var items = [String:[FileEditSummary]]()
+    private var order = [String]()
+    private var patchBytes = 0
+
+    func record(id: String, item: [String:Any]) {
+        if let previous = items[id] { patchBytes -= previous.reduce(0) { $0 + $1.patchBytes } }
+        else { order.append(id) }
+        let edits = FileEditSummary.read(item, patchBudget: FileEditSummary.patchBudget - patchBytes)
+        items[id] = edits
+        patchBytes += edits.reduce(0) { $0 + $1.patchBytes }
+    }
+
+    var merged: [FileEditSummary] { FileEditSummary.merged(order.flatMap { items[$0] ?? [] }) }
+}

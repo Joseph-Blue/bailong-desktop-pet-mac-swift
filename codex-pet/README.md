@@ -9,6 +9,8 @@
 | `ready` | 外部监听器就绪 |
 | `session` | 按 `source/thread/cwd/turn/phase` 更新会话。外部消息在 `text`，`reply` 标明该来源可否投递 |
 | `message` | 在原 sidecar 轮次显示 `text` |
+| `session` / `sessionModel` 的模型字段 | `model`、`reasoningEffort` 和 `serviceTier` 记录宿主提供的值。缺项为 null。同轮模型变更会清除旧模型的强度和速度 |
+| `fileChange` | 独立会话已完成的文件修改，含 `thread`、`turn`、工具项 `item` 与 `changes`。前端按工具项替换重复事件，再按文件汇总 |
 | `card` | 根据 `kind` 显示 Bash Hook 审批、sidecar 审批或问卷。审批附完整命令或待批内容。原生问卷按 `questions[].id` 填写 |
 | `answered` | 核心把决定写回请求方后，按原卡片和 `clientRequest` 确认 |
 | `remove` / `closed` | 按卡片 ID 撤下请求，或按线程移除已结束的外部会话 |

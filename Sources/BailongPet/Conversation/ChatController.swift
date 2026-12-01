@@ -52,9 +52,11 @@ final class ChatController {
         session.onChange = { [weak self] in self?.refresh() }; session.onPersist = { [weak self] in self?.persist() }
         return session
     }()
-    func refreshDesktopSettingsIfNeeded() {
+    func refreshDesktopSettingsIfNeeded(userInitiated: Bool = true) {
         let visible = (ui.history.isVisible ? [selected] : []) + (ui.composerVisible ? [composerSelection].compactMap {$0} : [])
-        desktopSession.refreshSettings(visible)
+        if pet.preferences.projectSendChannel == .core {
+            for conversation in visible { petCore.refreshModelDetails(conversation, userInitiated: userInitiated) }
+        } else { desktopSession.refreshSettings(visible) }
     }
     private func reportHistoryReadFailure(_ error:Error) {
         RecoveryWindow.show(id:"history-read",report:RecoveryReport(title:L10n.text(.conversation,"chatController.reportHistoryReadFailure.title"),message:L10n.text(.conversation,"chatController.reportHistoryReadFailure.message"),module:L10n.text(.conversation,"chatController.reportHistoryReadFailure.text"),operation:L10n.text(.conversation,"chatController.reportHistoryReadFailure.text.2"),error:error),actionTitle:L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle")) { [weak self] in

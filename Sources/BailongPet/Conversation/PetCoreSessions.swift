@@ -11,10 +11,17 @@ final class PetCoreSessions {
             ? Paths.resources.appendingPathComponent("install-hooks.py")
             : Paths.project.appendingPathComponent("codex-pet/install-hooks.py")
     }
+    final class ModelDetails {
+        var requestedAt: Date?
+        var fetching = false
+        var owner: DesktopReply.Settings?
+    }
     struct Route {
         let pipe: CorePipe, thread: String, turn: String?
         let active: Bool, sidecar: Bool, writable: Bool
-        var model: String?
+        var model: PetCoreModel?
+        let changes: TurnFileChanges
+        var details: ModelDetails
     }
     private struct Submission {
         let pipe: CorePipe, request: String, key: String, text: String, entry: ChatEntry
@@ -137,6 +144,23 @@ final class PetCoreSessions {
         // A just-opened Desktop window can report its current turn before the first project Hook.
         return !route.active || active.turnID != route.turn
     }
+    // Only visible desktop threads request the owner snapshot. A new pipe, turn or model gets a new scope.
+    func refreshModelDetails(_ conversation: Conversation, userInitiated: Bool) {
+        guard let thread = conversation.threadID, let route = routes[thread], route.writable, !route.sidecar,
+              !waitingForCurrentHook(route), route.model?.effort == nil || route.model?.tier == nil else { return }
+        let details = route.details
+        guard !details.fetching else { return }
+        if let requested = details.requestedAt, !userInitiated || Date().timeIntervalSince(requested) < 5 { return }
+        details.fetching = true
+        details.requestedAt = Date()
+        DesktopReply.prepareConnection(thread: thread, timeout: 4) { [weak self] result in
+            guard let self, self.routes[thread]?.details === details else { return }
+            details.fetching = false
+            if case let .success(connection) = result { details.owner = connection.settings }
+            else { details.owner = nil }
+            self.chat.refresh()
+        }
+    }
     func apply(to state: inout ChatInputState, conversation c: Conversation) -> Bool {
         guard let thread = c.threadID else {return false}
         guard let r = routes[thread] else {
@@ -147,7 +171,15 @@ final class PetCoreSessions {
             return true
         }
         let waitingForHook = waitingForCurrentHook(r)
-        state.hookModel = waitingForHook ? nil : r.model
+        if !waitingForHook, var model = r.model {
+            if !r.sidecar, r.writable, let owner = r.details.owner, owner.model == model.name {
+                model.effort = model.effort ?? owner.effort
+                model.tier = model.tier ?? owner.serviceTier
+            }
+            state.hookModel = model
+        } else if !waitingForHook && !r.sidecar && r.writable {
+            state.modelSettings = r.details.owner
+        }
         let coreSending = submissions[thread] != nil
         if waitingForHook && r.writable && !coreSending {return false}
         state.executing = waitingForHook || r.active; state.ownsRunningTask = r.sidecar && r.active
@@ -214,8 +246,16 @@ final class PetCoreSessions {
         case "closed": forgetRoute(r,reason:"会话已关闭")
         case "sessionModel":
             guard !r.sidecar, let turn = f["turn"] as? String, turn == r.turn,
-                  let model = f["model"] as? String else {return}
+                  let model = PetCoreModel(f) else {return}
+            if r.model?.name != model.name { routes[thread]?.details = ModelDetails() }
             routes[thread]?.model = model
+        case "fileChange":
+            guard r.sidecar, r.active, let id = f["turn"] as? String, id == r.turn,
+                  let turn = c.turns.last(where: { $0.id == id }), !turn.finished,
+                  let item = f["item"] as? String, let changes = f["changes"] as? [[String:Any]] else { return }
+            r.changes.record(id: item, item: ["type":"fileChange", "status":"completed", "changes":changes])
+            turn.fileEdits = r.changes.merged
+            chat.scheduleSave()
         case "message":
             guard r.sidecar, let turn = c.turns.last(where:{$0.id == f["turn"] as? String}),
                   let text = f["text"] as? String else {return}
@@ -223,7 +263,7 @@ final class PetCoreSessions {
             turn.lastMessageAt = Date()
             if f["phase"] as? String == "final_answer" {turn.final = text}
             else {chat.pet.say("Codex",body:text,kind:"task",thread:c.key,purpose:.progress,personalizeTitle:false,
-                         timing:.init(start:turn.date,key:turn.key),messageID:f["item"] as? String)}
+                         timing:.init(start:turn.date,key:turn.key),messageID:f["item"] as? String,fileEdits:turn.fileEdits ?? [])}
             chat.scheduleSave()
         case "error" where request == nil, "notice": notes[c.key] = reason
         default:
@@ -268,8 +308,12 @@ final class PetCoreSessions {
         }
         let active = f["active"] as? Bool == true, turnID = f["turn"] as? String, phase = f["phase"] as? String
         let previous = routes[thread]
+        let sameTurn = previous.flatMap { $0.pipe === pipe && $0.turn == turnID ? $0 : nil }
+        let reported = PetCoreModel(f)
         let r = Route(pipe:pipe,thread:thread,turn:turnID,active:active,sidecar:sidecar,
-                      writable:f["reply"] as? Bool == true,model:sidecar ? nil : f["model"] as? String)
+                      writable:f["reply"] as? Bool == true,model:reported,
+                      changes:sameTurn?.changes ?? TurnFileChanges(),
+                      details:sameTurn.flatMap { $0.model?.name == reported?.name ? $0.details : nil } ?? ModelDetails())
         routes[thread] = r
         if previous?.turn != turnID || previous?.active != active {notes[c.key] = nil}
         if sidecar, let turnID, phase != "ready" {
@@ -287,7 +331,7 @@ final class PetCoreSessions {
                 chat.pet.say(chat.pet.preferences.taskResultLine(phase),body:TaskOutcome.body(status:phase,error:error,final:turn.final),
                              kind:"task",thread:c.key,purpose:phase == "completed" ? .result : .attention,personalizeTitle:false,
                              timing:.init(start:turn.date,key:turn.key,finished:turn.completedAt,status:phase),
-                             messageID:"result",completionFooter:TurnCompletion(turn,completedAt:turn.completedAt))
+                             messageID:"result",fileEdits:turn.fileEdits ?? [],completionFooter:TurnCompletion(turn,completedAt:turn.completedAt))
             }
         }
         if !sidecar, let turnID {

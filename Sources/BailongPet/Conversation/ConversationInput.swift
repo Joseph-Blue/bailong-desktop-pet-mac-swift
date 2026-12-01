@@ -68,7 +68,7 @@ struct ChatInputState {
     var replyMode:DesktopReply.Mode?
     var nextTurnAfter:String?
     var modelSettings:DesktopReply.Settings?
-    var hookModel:String?
+    var hookModel:PetCoreModel?
     var modelNote:DesktopConversationSession.ModelNotice?
     var replyNote:String?
     var desktopReady = false
@@ -107,5 +107,18 @@ struct ChatInputState {
             return replyMode == .steer ? L10n.text(.conversation,"conversationInput.canSend.text.8") : ""
         }
         return ""
+    }
+}
+
+struct PetCoreModel {
+    let name: String
+    var effort: String?
+    var tier: String?
+
+    init?(_ frame: PetCoreFrame) {
+        guard let model = frame["model"] as? String, !model.isEmpty else { return nil }
+        name = model
+        effort = frame["reasoningEffort"] as? String
+        tier = frame["serviceTier"] as? String
     }
 }

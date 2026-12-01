@@ -75,13 +75,15 @@ pub fn hook() -> Result<()> {
     }
     let event = field(&h, "hook_event_name")?;
     let mut v = json!({"kind":event,"thread":field(&h,"session_id")?,"cwd":field(&h,"cwd")?,"home":store_home(),"turn":h["turn_id"]});
-    if let Some(model) = h["model"]
-        .as_str()
-        .map(str::trim)
-        .filter(|model| !model.is_empty())
-    {
-        v["model"] = json!(model);
-    }
+    let mut model = if matches!(event, "UserPromptSubmit" | "Stop") {
+        store_home()
+            .and_then(|home| crate::model::recorded(&h, &home))
+            .unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    model.overlay(crate::model::Model::read(&h));
+    v = model.frame(v);
     match event {
         "PermissionRequest" => {
             let input = &h["tool_input"];
@@ -179,7 +181,7 @@ fn accept(mut s: TcpStream, keys: (String, String), tx: &mpsc::Sender<Event>) ->
 
 struct Session {
     turn: Value,
-    model: Option<String>,
+    model: crate::model::Model,
     cwd: String,
     local: bool,
     active: bool,
@@ -215,13 +217,21 @@ struct Hub {
     handoffs: HashMap<String, Handoff>,
 }
 impl Hub {
-    fn update_model(&mut self, thread: &str, turn: &Value, model: Option<&str>) -> Result<()> {
-        if let (Some(model), Some(session)) = (model, self.sessions.get_mut(thread))
+    fn update_model(
+        &mut self,
+        thread: &str,
+        turn: &Value,
+        model: crate::model::Model,
+    ) -> Result<()> {
+        if let Some(session) = self.sessions.get_mut(thread)
             && &session.turn == turn
-            && session.model.as_deref() != Some(model)
         {
-            session.model = Some(model.to_owned());
-            emit(json!({"event":"sessionModel","thread":thread,"turn":turn,"model":model}))?;
+            let mut updated = session.model.clone();
+            updated.overlay(model);
+            if updated != session.model {
+                emit(updated.frame(json!({"event":"sessionModel","thread":thread,"turn":turn})))?;
+                session.model = updated;
+            }
         }
         Ok(())
     }
@@ -338,14 +348,14 @@ impl Hub {
                     self.clear(&thread, None)?;
                 }
             }
-            let model = v["model"].as_str();
+            let current_model = crate::model::Model::read(&v);
             if matches!(kind.as_str(), "PostToolUse" | "Stop")
                 && self
                     .pending
                     .get(&thread)
                     .is_some_and(|p| local && p.turn == v["turn"])
             {
-                self.update_model(&thread, &v["turn"], model)?;
+                self.update_model(&thread, &v["turn"], current_model)?;
                 let p = self
                     .pending
                     .remove(&thread)
@@ -371,7 +381,7 @@ impl Hub {
                     .get(&thread)
                     .is_some_and(|old| old.active && old.turn == v["turn"])
             {
-                self.update_model(&thread, &v["turn"], model)?;
+                self.update_model(&thread, &v["turn"], current_model)?;
                 return send(&mut s, &json!({}));
             }
             let active = matches!(
@@ -382,12 +392,13 @@ impl Hub {
                 self.expire(&thread)?;
                 self.clear(&thread, Some(&v["turn"]))?;
             }
-            let model = model.map(str::to_owned).or_else(|| {
-                self.sessions
-                    .get(&thread)
-                    .filter(|old| old.turn == v["turn"])
-                    .and_then(|old| old.model.clone())
-            });
+            let mut model = self
+                .sessions
+                .get(&thread)
+                .filter(|old| old.turn == v["turn"])
+                .map(|old| old.model.clone())
+                .unwrap_or_default();
+            model.overlay(current_model);
             self.sessions.insert(
                 thread.clone(),
                 Session {
@@ -400,7 +411,7 @@ impl Hub {
                 },
             );
             emit(
-                json!({"event":"session","source":"external","thread":thread,"turn":v["turn"],"cwd":cwd,"phase":kind,"active":active,"reply":local,"text":v["text"],"model":model}),
+                model.frame(json!({"event":"session","source":"external","thread":thread,"turn":v["turn"],"cwd":cwd,"phase":kind,"active":active,"reply":local,"text":v["text"]})),
             )?;
         }
         if kind == "question" || kind == "PermissionRequest" {

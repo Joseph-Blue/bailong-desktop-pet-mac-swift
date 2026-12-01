@@ -159,7 +159,7 @@ final class DesktopSync {
         guard !stopped else {return}
         configurePermissionHook(chat.pet.preferences.projectSendChannel)
         chat.checkTaskReminder(now:Date().timeIntervalSince1970)
-        chat.refreshDesktopSettingsIfNeeded()
+        chat.refreshDesktopSettingsIfNeeded(userInitiated: false)
         guard !reading && !stopped else{return}; reading = true
         let excluded = Set(chat.store.conversations.filter{!$0.external || $0.coreSidecar == true}.compactMap{$0.threadID}).union(chat.store.deletedThreads)
         let watched = tracked.values.filter{running.contains($0.key)}

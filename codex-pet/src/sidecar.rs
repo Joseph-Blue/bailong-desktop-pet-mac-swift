@@ -41,6 +41,7 @@ struct Session {
     turn: Value,
     active: bool,
     next: u64,
+    model: crate::model::Model,
     calls: HashMap<u64, PendingCall>,
     cards: HashMap<String, Card>,
     files: HashMap<String, Value>,
@@ -63,10 +64,10 @@ impl Session {
         Ok(())
     }
     fn show(&self, phase: &str) -> Result<()> {
-        emit(
+        emit(self.model.frame(
             json!({"event":"session","source":"sidecar","thread":self.thread,"turn":self.turn,
             "cwd":self.cwd,"phase":phase,"reply":true,"active":self.active}),
-        )
+        ))
     }
     fn remove(&mut self, id: &str) -> Result<()> {
         if self.cards.remove(id).is_some() {
@@ -126,6 +127,7 @@ impl Session {
                         self.active = last["status"] == "inProgress";
                     }
                 }
+                self.model = crate::model::Model::read(result);
                 self.thread = field(&result["thread"], "id")?.into();
                 self.show(if self.active { "working" } else { "ready" })
             }
@@ -276,8 +278,8 @@ impl Session {
                 self.clear()?;
                 let status = field(&p["turn"], "status")?;
                 emit(
-                    json!({"event":"session","source":"sidecar","thread":self.thread,"turn":self.turn,
-                    "cwd":self.cwd,"phase":status,"reply":true,"active":false,"message":p["turn"]["error"]["message"]}),
+                    self.model.frame(json!({"event":"session","source":"sidecar","thread":self.thread,"turn":self.turn,
+                    "cwd":self.cwd,"phase":status,"reply":true,"active":false,"message":p["turn"]["error"]["message"]})),
                 )?;
                 if let Some(msg) = p["turn"]["error"]["message"].as_str() {
                     emit(json!({"event":"error","thread":self.thread,"message":msg}))?;
@@ -318,7 +320,18 @@ impl Session {
                 } else if item["type"] == "fileChange"
                     && let Some(id) = item["id"].as_str()
                 {
-                    self.files.remove(id);
+                    let cached = self.files.remove(id);
+                    if item["status"] == "completed" {
+                        let changes = item["changes"]
+                            .as_array()
+                            .or_else(|| cached.as_ref()?.as_array());
+                        if let Some(changes) = changes {
+                            emit(
+                                json!({"event":"fileChange","thread":self.thread,"turn":self.turn,
+                                        "item":id,"changes":changes}),
+                            )?;
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -417,6 +430,7 @@ pub fn run(cwd: &str, resume: Option<&str>) -> Result<()> {
         calls: HashMap::new(),
         cards: HashMap::new(),
         files: HashMap::new(),
+        model: Default::default(),
     };
     let (tx, rx) = mpsc::channel();
     let reader = tx.clone();

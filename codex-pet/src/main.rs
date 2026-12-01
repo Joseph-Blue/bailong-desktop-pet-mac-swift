@@ -1,6 +1,7 @@
 mod bridge;
 mod external;
 mod mcp;
+mod model;
 mod sidecar;
 
 use serde_json::{Value, json};
