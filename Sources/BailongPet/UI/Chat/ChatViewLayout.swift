@@ -1,29 +1,6 @@
 import AppKit
 
 enum ChatViewLayout {
-    static func steeringHint() -> NSTextField {
-        let hint = NSTextField(wrappingLabelWithString:ChatInputState.steeringHint)
-        hint.font = .systemFont(ofSize:NSFont.systemFontSize,weight:.semibold)
-        hint.textColor = .labelColor
-        hint.alignment = .right
-        hint.isSelectable = true
-        hint.setContentCompressionResistancePriority(.required,for:.vertical)
-        hint.isHidden = true
-        return hint
-    }
-
-    static func configureSendButton(_ button:ActionButton) {
-        button.image = NSImage(systemSymbolName:"arrow.up",accessibilityDescription:nil)
-        button.imagePosition = .imageLeading
-        button.extraHorizontalPadding = 24
-        button.configureFlexible(font:button.font ?? .systemFont(ofSize:13))
-        button.setAccessibilityLabel(L10n.text(.conversation,"chatViewLayout.configureSendButton.text"))
-    }
-
-    static func pin(_ view: NSView, to parent: NSView, inset: CGFloat = 0, verticalInset: CGFloat? = nil) {
-        view.translatesAutoresizingMaskIntoConstraints = false; parent.addSubview(view)
-        NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo:parent.leadingAnchor,constant:inset),view.trailingAnchor.constraint(equalTo:parent.trailingAnchor,constant:-inset),view.topAnchor.constraint(equalTo:parent.topAnchor,constant:verticalInset ?? inset),view.bottomAnchor.constraint(equalTo:parent.bottomAnchor,constant:-(verticalInset ?? inset))])
-    }
     static func inputBox(_ editor:MessageEditor) -> MessageInputBox {
         let scroll = NSScrollView()
         // 编辑区按实际视口换行，阅读正文使用独立的滚动条留白。

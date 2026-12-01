@@ -14,8 +14,8 @@ if (( bailong_build_dmg )); then
     if (( bailong_dmg_artwork )); then bailong_select_dmg_background; fi
     phase_count=5
 fi
-source_commit="$(bailong_source_commit)"
-bailong_header "构建应用" "$target_arch" "$source_commit"
+bailong_read_source
+bailong_header "构建应用" "$target_arch" "$(bailong_source_label)"
 bailong_check_tools
 source scripts/swift-sources.sh
 (( ${#swift_sources} > 0 )) || { bailong_error "未找到 Swift 源码。请完整解压仓库。"; exit 1; }
@@ -30,7 +30,6 @@ if [[ "${BAILONG_BUILD_PROFILE:-auto}" != auto ]]; then
 fi
 bailong_check_output "$output"
 if (( bailong_check_only )); then bailong_ok "检查通过"; exit 0; fi
-build_plist_entry="$(bailong_build_plist_entry "$source_commit" "$bailong_release_build")"
 mkdir -p ".build/$target_arch" .build/module-cache
 bailong_phase_begin "1/$phase_count" "编译主程序"
 bailong_compile "$bailong_swiftc" $bailong_sdk_flags -O -whole-module-optimization -swift-version 5 -target "$target_arch-apple-macosx14.0" \
@@ -67,7 +66,6 @@ cat > "$staging/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>${version%%-*}</string>
 <key>CFBundleVersion</key><string>${version%%-*}</string>
 <key>BailongVersion</key><string>$version</string>
-$build_plist_entry
 <key>BailongAuthor</key><string>Joseph Blue</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
@@ -77,6 +75,7 @@ $build_plist_entry
 <key>CFBundleIconFile</key><string>BailongPet</string>
 </dict></plist>
 PLIST
+bailong_write_build_info "$staging/Contents/Info.plist"
 bailong_localize_info_plist "$staging/Contents/Info.plist"
 helper="$staging/Contents/Library/Helpers/BailongFollow.app"
 mkdir -p "$helper/Contents/MacOS"

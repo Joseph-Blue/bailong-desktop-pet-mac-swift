@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 import Carbon
 
 enum FinderAutomationPermission {
@@ -38,42 +38,40 @@ enum SystemPermissionSettings {
 }
 
 // 状态查询不请求授权；只有明确点击按钮才触发系统授权。
-final class FinderPermissionControl:NSStackView {
-    private let status = NSTextField(labelWithString:L10n.text(.settings,"systemPermissions.finderPermissionControl.text"))
-    private var state:FinderAutomationPermission.State?
-    private var checking = false
-    private var button:ActionButton!
-    override init(frame:NSRect) {
-        super.init(frame:frame)
-        orientation = .horizontal; alignment = .centerY; spacing = 8
-        status.font = .systemFont(ofSize:11); status.textColor = .secondaryLabelColor
-        button = ActionButton(L10n.text(.settings,"systemPermissions.button")) { [weak self] in self?.performAction() }
-        addArrangedSubview(status); addArrangedSubview(button)
-        NotificationCenter.default.addObserver(self,selector:#selector(refresh(_:)),name:NSWindow.didBecomeKeyNotification,object:nil)
-    }
-    required init?(coder:NSCoder) {fatalError()}
-    override func viewDidMoveToWindow() {super.viewDidMoveToWindow(); if window != nil {check(ask:false)}}
-    @objc private func refresh(_ note:Notification) {if note.object as? NSWindow === window {check(ask:false)}}
-    private func check(ask:Bool) {
-        guard !checking else {return}
-        checking = true; button.isEnabled = false
-        FinderAutomationPermission.check(ask:ask) { [weak self] result in
-            guard let self else {return}
-            self.checking = false; self.state = result; self.status.stringValue = result.title
-            self.status.setAccessibilityLabel(L10n.text(.settings,"systemPermissions.check.text")+result.title)
-            switch result {
-            case .notRequested:self.button.title = L10n.text(.settings,"systemPermissions.button")
-            case .unavailable:self.button.title = L10n.text(.settings,"systemPermissions.unavailable.2")
-            default:self.button.title = L10n.text(.settings,"settingsWindow.general.button.6")
-            }
-            self.button.isEnabled = true
+struct FinderPermissionView: View {
+    let window: NSWindow
+    @ViewState private var state: FinderAutomationPermission.State?
+    @ViewState private var checking = false
+
+    private var buttonTitle: String {
+        switch state {
+        case .allowed?, .denied?: return settingsText("settingsWindow.general.button.6")
+        case .unavailable?: return settingsText("systemPermissions.unavailable.2")
+        default: return settingsText("systemPermissions.button")
         }
     }
-    private func performAction() {
-        switch state {
-        case .allowed?,.denied?:SystemPermissionSettings.open("Privacy_Automation")
-        case .notRequested?:check(ask:true)
-        default:check(ask:false)
+    var body: some View {
+        HStack {
+            let status = state?.title ?? settingsText("systemPermissions.finderPermissionControl.text")
+            Text(status).font(.caption).foregroundStyle(.secondary)
+                .accessibilityLabel(settingsText("systemPermissions.check.text") + status)
+            Button(buttonTitle) {
+                switch state {
+                case .allowed?, .denied?: SystemPermissionSettings.open("Privacy_Automation")
+                case .notRequested?: check(ask: true)
+                default: check(ask: false)
+                }
+            }.disabled(checking)
+        }
+        .onAppear { check(ask: false) }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification, object: window)) { _ in check(ask: false) }
+    }
+    private func check(ask: Bool) {
+        guard !checking else { return }
+        checking = true
+        FinderAutomationPermission.check(ask: ask) { result in
+            state = result
+            checking = false
         }
     }
 }

@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 final class HistoryWindow: NSWindow {
     private var restoredFrame:NSRect?
@@ -18,11 +18,11 @@ final class HistoryWindow: NSWindow {
         return super.performKeyEquivalent(with:event)
     }
 }
-final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate, NSToolbarDelegate, NSToolbarItemValidation {
+final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSToolbarItemValidation {
     private let composerView:ChatComposer
     var composer:ComposerPanel {composerView.composer}
     var composerEditor:MessageEditor {composerView.composerEditor}
-    var status:NSTextField {composerView.status}
+    func setComposerStatus(_ text:String) { composerView.setStatus(text) }
     var composerVisible:Bool {composerView.composerVisible}
     var composerFrame:NSRect {composerView.composerMotion.frame}
     func moveComposer(to origin:NSPoint,screenFrame:CGRect? = nil) {composerView.move(to:origin,screenFrame:screenFrame)}
@@ -30,15 +30,13 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     let historyEditor = MessageEditor(), transcript = MessageTextView()
     private let historySplit = NSSplitViewController()
     private var historyDetailItem: NSSplitViewItem!
-    private var historyInputHeight: NSLayoutConstraint!
-    let list = HistoryTableView()
+    private let detailState = HistoryDetailState()
+    private let sidebarState = HistorySidebarState()
     private let workspaceStatus = WorkspaceStatusView()
-    let historyStatus = label(PetPreferences.shared.fixedText(L10n.text(.dialogue,"dialogue.historyKeepsake")))
-    private let historySteeringHint = ChatViewLayout.steeringHint()
+    func setHistoryStatus(_ text: String) { detailState.status = text; detailState.statusHelp = text }
     let models: ChatModelSettings
     let composerModels = ChatModelSettings()
     private(set) var historyModel: ModelSelector!
-    var historyButton: ActionButton!
     private var conversationSource = [Conversation]()
     private var order = ConversationOrder()
     var conversations: [Conversation] {order.conversations}
@@ -46,10 +44,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     let searchField = NSSearchField()
     private var searchItem: NSSearchToolbarItem?
     private var snippets = [String:String]()
-    private let noSearchResults = label(L10n.text(.conversation,"chatWindow.noSearchResults"))
     private var findMatches = [NSRange](), matchIndex = 0
-    private let matchLabel = label("")
-    private var previousMatch: ActionButton!, nextMatch: ActionButton!
     private var searching: Bool {!searchField.stringValue.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
     var onOpenWorkspace:(URL) -> Void = {_ in}
     var onGoCodex: () -> Void = {}
@@ -76,9 +71,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var historyInput: MessageInputBox!
     private var inputStates = [ChatEntry:ChatInputState]()
     private let drafts = ChatDraftCache()
-    private var historyStop:ActionButton!, historyCheck:ActionButton!, historyRetrySettings:ActionButton!
-    private var historyModelRow:NSStackView!
-    private let sourceLabel = label("",bold:true)
     func targetKey(_ entry:ChatEntry) -> String? {drafts.target(entry)}
     func modelSettings(_ entry:ChatEntry) -> ChatModelSettings {entry == .composer ? composerModels : models}
     private func editor(_ entry:ChatEntry) -> MessageEditor {entry == .composer ? composerEditor : historyEditor}
@@ -88,15 +80,9 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     private var historyPage = HistoryPageWindow()
     private var pageConversation:String?, pageQuery:String?
     private var renderedPageStart:Int?
-    private let pageLabel = label("")
-    private var pageRow:NSStackView!
-    private let readingEdge = NSBox()
-    private var pageNavigation:NSSegmentedControl!
     private var renderedConversation: String?
     private let transcriptRenderer = TranscriptRenderer()
     var busy = false
-    private var updatingList = false
-    private var listSnapshot = [String]()
     private var searchDataSignature = [String]()
     override convenience init() {self.init(models:ChatModelSettings())}
     init(models: ChatModelSettings,preferences:PetPreferences = .shared) {
@@ -120,22 +106,15 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         composerView.onRetrySettings = { [weak self] in self?.onRetrySettings(.composer) }
         composerView.onHide = { [weak self] in self?.onHide() }
         history.styleMask.insert(.fullSizeContentView)
-        let sidebar = NSVisualEffectView(); sidebar.material = .sidebar; sidebar.blendingMode = .behindWindow; sidebar.state = .followsWindowActiveState
-        let left = NSScrollView(); left.hasVerticalScroller = true; left.autohidesScrollers = true; left.drawsBackground = false
-        left.verticalScrollElasticity = .allowed
-        let column = NSTableColumn(identifier:NSUserInterfaceItemIdentifier(L10n.text(.conversation,"chatWindow.column"))); column.width = 224; column.resizingMask = .autoresizingMask
-        list.addTableColumn(column); list.headerView = nil; list.rowHeight = 32; list.delegate = self; list.dataSource = self
-        list.style = .plain; list.selectionHighlightStyle = .none; list.intercellSpacing = .zero
-        list.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle; list.backgroundColor = .clear
-        list.autoresizingMask = [.width]; column.minWidth = 0; left.hasHorizontalScroller = false; left.horizontalScrollElasticity = .none
-        list.allowsEmptySelection = true; list.setAccessibilityLabel(L10n.text(.conversation,"chatWindow.text")); left.documentView = list
-        sidebar.addSubview(left); left.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([left.leadingAnchor.constraint(equalTo:sidebar.leadingAnchor),left.trailingAnchor.constraint(equalTo:sidebar.trailingAnchor),left.topAnchor.constraint(equalTo:sidebar.safeAreaLayoutGuide.topAnchor,constant:8),left.bottomAnchor.constraint(equalTo:sidebar.bottomAnchor)])
-        noSearchResults.textColor = .secondaryLabelColor; noSearchResults.alignment = .center; noSearchResults.isHidden = true
-        sidebar.addSubview(noSearchResults); noSearchResults.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([noSearchResults.leadingAnchor.constraint(equalTo:sidebar.leadingAnchor,constant:16),noSearchResults.trailingAnchor.constraint(equalTo:sidebar.trailingAnchor,constant:-16),noSearchResults.topAnchor.constraint(equalTo:left.topAnchor,constant:24)])
         let right = NSView()
-        let navigation = NSViewController(); navigation.view = sidebar
+        let navigation = NSHostingController(rootView: HistorySidebar(
+            state: sidebarState,
+            select: { [weak self] in self?.onSelect($0) },
+            revealMatch: { [weak self] in self?.revealSearchResult() },
+            rename: { [weak self] in self?.renameConversation($0) },
+            sync: { [weak self] in self?.onSyncTitle($0) },
+            delete: { [weak self] in self?.confirmDeleteConversation($0) }
+        ))
         let destination = NSViewController(); destination.view = right
         let sidebarItem = NSSplitViewItem(sidebarWithViewController:navigation)
         sidebarItem.minimumThickness = 180; sidebarItem.maximumThickness = 340; sidebarItem.canCollapse = true; sidebarItem.allowsFullHeightLayout = true
@@ -146,8 +125,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         history.toolbar = toolbar; history.toolbarStyle = .unified
         history.focusSearch = { [weak self] in self?.focusHistorySearch() }
         history.nextMatch = { [weak self] backwards in self?.navigateMatch(backwards ? -1 : 1) }
-        list.contextMenu = { [weak self] row in self?.conversationMenu(row) }
-        list.target = self; list.action = #selector(revealSearchResult)
         historySplit.splitView.setPosition(240,ofDividerAt:0)
         transcript.isEditable = false; transcript.isSelectable = true
         transcript.onContentLayoutChange = { [weak self] in self?.updateSearchHighlights(reveal:false) }
@@ -160,61 +137,22 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         historyEditor.placeholder = historyPlaceholder
         historyEditor.usesCompactContextMenu = true
         historyInput = ChatViewLayout.inputBox(historyEditor)
-        let drafting = historyInput!
-        historyButton = ActionButton(L10n.text(.conversation,"chatViewLayout.configureSendButton.text")) { [weak self] in
-            guard let self else{return}
-            self.submit(self.historyEditor)
-        }
-        ChatViewLayout.configureSendButton(historyButton)
-        historyButton.emphasize(); historyButton.setContentHuggingPriority(.required,for:.horizontal)
-        historyButton.setContentCompressionResistancePriority(.required,for:.horizontal)
         historyModel = ModelSelector(models)
-        historyStop = ActionButton(L10n.text(.conversation,"chatWindow.button.2")) { [weak self] in self?.stopTarget(.history) }
-        historyCheck = ActionButton(L10n.text(.conversation,"chatWindow.button.3")) { [weak self] in self?.checkTarget(.history) }
-        historyRetrySettings = ActionButton(L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle")) { [weak self] in self?.onRetrySettings(.history) }
-        let preferences = NSStackView(views:[historyModel,inheritedSettings,historyRetrySettings!,NSView(),historyStop,historyCheck,historyButton]); preferences.spacing = 12; preferences.alignment = .centerY
-        historyModelRow = preferences
         historyModel.onSummaryChange = { [weak self] in self?.layoutHistoryModel() }
-        let inputArea = NSStackView(views:[drafting,historySteeringHint,preferences]); inputArea.orientation = .vertical; inputArea.alignment = .leading; inputArea.spacing = 8
-        for view in [drafting,historySteeringHint,preferences] {view.widthAnchor.constraint(equalTo:inputArea.widthAnchor).isActive = true}
         workspaceStatus.onOpen = { [weak self] in self?.onOpenWorkspace($0) }
-        historyStatus.font = .systemFont(ofSize:11); historyStatus.textColor = .secondaryLabelColor
-        historyStatus.alignment = .right; historyStatus.maximumNumberOfLines = 1; historyStatus.lineBreakMode = .byTruncatingTail
-        matchLabel.font = .systemFont(ofSize:11); matchLabel.textColor = .secondaryLabelColor
-        previousMatch = ActionButton("") { [weak self] in self?.navigateMatch(-1) }
-        nextMatch = ActionButton("") { [weak self] in self?.navigateMatch(1) }
-        for (button,symbol,title) in [(previousMatch!,"chevron.up",L10n.text(.conversation,"chatWindow.text.2")),(nextMatch!,"chevron.down",L10n.text(.conversation,"chatWindow.text.3"))] {
-            button.image = NSImage(systemSymbolName:symbol,accessibilityDescription:title)
-            button.imagePosition = .imageOnly; button.setAccessibilityLabel(title)
-            button.widthAnchor.constraint(equalToConstant:28).isActive = true
-        }
-        let targetMetadata = NSStackView(views:[sourceLabel]); targetMetadata.orientation = .vertical; targetMetadata.alignment = .leading; targetMetadata.spacing = 3
-        sourceLabel.maximumNumberOfLines = 1; sourceLabel.lineBreakMode = .byTruncatingTail
-        sourceLabel.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let metadata = NSStackView(views:[targetMetadata,NSView(),historyStatus,matchLabel,previousMatch!,nextMatch!]); metadata.spacing = 8; metadata.alignment = .centerY
-        [matchLabel,previousMatch!,nextMatch!].forEach {$0.isHidden = true}
-        pageNavigation = AccentSegmentedControl(images:[NSImage(systemSymbolName:"chevron.left",accessibilityDescription:L10n.text(.conversation,"chatWindow.accessibilityDescription"))!,NSImage(systemSymbolName:"chevron.right",accessibilityDescription:L10n.text(.conversation,"chatWindow.accessibilityDescription.2"))!],trackingMode:.momentary,target:self,action:#selector(changeHistoryPage(_:)))
-        pageNavigation.controlSize = .small
-        for index in 0...1 {pageNavigation.setWidth(28,forSegment:index)}
-        pageNavigation.setToolTip(L10n.text(.conversation,"chatWindow.text.4"),forSegment:0)
-        pageNavigation.setToolTip(L10n.text(.conversation,"chatWindow.text.5"),forSegment:1)
-        pageNavigation.setAccessibilityLabel(L10n.text(.conversation,"chatWindow.text.6"))
-        pageLabel.font = .monospacedDigitSystemFont(ofSize:11,weight:.regular); pageLabel.textColor = .secondaryLabelColor
-        let pages = NSStackView(views:[pageLabel,NSView(),pageNavigation!]); pages.spacing = 8; pages.alignment = .centerY; pages.distribution = .fill
-        pageRow = pages; pages.isHidden = true
-        let header = NSStackView(views:[metadata,workspaceStatus,pages]); header.orientation = .vertical; header.alignment = .leading; header.spacing = 6
-        readingEdge.boxType = .separator; readingEdge.isHidden = true
-        let separator = NSBox(); separator.boxType = .separator
-        for view in [header,readingEdge,reading,separator,inputArea] {view.translatesAutoresizingMaskIntoConstraints = false; right.addSubview(view)}
-        NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo:right.leadingAnchor,constant:24),header.trailingAnchor.constraint(equalTo:right.trailingAnchor,constant:-24),header.topAnchor.constraint(equalTo:right.safeAreaLayoutGuide.topAnchor,constant:12),
-            metadata.widthAnchor.constraint(equalTo:header.widthAnchor),workspaceStatus.widthAnchor.constraint(equalTo:header.widthAnchor),pages.widthAnchor.constraint(equalTo:header.widthAnchor),
-            readingEdge.leadingAnchor.constraint(equalTo:right.leadingAnchor),readingEdge.trailingAnchor.constraint(equalTo:right.trailingAnchor),readingEdge.topAnchor.constraint(equalTo:header.bottomAnchor,constant:8),readingEdge.heightAnchor.constraint(equalToConstant:1),
-            reading.leadingAnchor.constraint(equalTo:right.leadingAnchor),reading.trailingAnchor.constraint(equalTo:right.trailingAnchor),reading.topAnchor.constraint(equalTo:readingEdge.bottomAnchor),reading.bottomAnchor.constraint(equalTo:separator.topAnchor),reading.heightAnchor.constraint(greaterThanOrEqualToConstant:180),
-            separator.leadingAnchor.constraint(equalTo:right.leadingAnchor),separator.trailingAnchor.constraint(equalTo:right.trailingAnchor),
-            inputArea.leadingAnchor.constraint(equalTo:right.leadingAnchor,constant:20),inputArea.trailingAnchor.constraint(equalTo:right.trailingAnchor,constant:-20),inputArea.topAnchor.constraint(equalTo:separator.bottomAnchor,constant:16),inputArea.bottomAnchor.constraint(equalTo:right.bottomAnchor,constant:-16)
-        ])
-        historyInputHeight = drafting.heightAnchor.constraint(equalToConstant:76); historyInputHeight.isActive = true
+        let host = NSHostingView(rootView: HistoryDetailView(state:detailState, transcript:reading, editor:historyInput,
+            workspace:workspaceStatus, model:historyModel, inherited:inheritedSettings,
+            match:{ [weak self] in self?.navigateMatch($0) }, page:{ [weak self] in self?.moveHistoryPage($0) },
+            retry:{ [weak self] in self?.onRetrySettings(.history) }, stop:{ [weak self] in self?.stopTarget(.history) },
+            check:{ [weak self] in self?.checkTarget(.history) }, send:{ [weak self] in
+                guard let self else {return}
+                self.submit(self.historyEditor)
+            }))
+        right.addSubview(host)
+        host.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([host.topAnchor.constraint(equalTo:right.safeAreaLayoutGuide.topAnchor),
+            host.leadingAnchor.constraint(equalTo:right.leadingAnchor),host.trailingAnchor.constraint(equalTo:right.trailingAnchor),
+            host.bottomAnchor.constraint(equalTo:right.bottomAnchor)])
         historyEditor.onTextChange = { [weak self] in self?.resizeHistoryInput() }
         historyEditor.send = { [weak self] in guard let self else{return}; self.submit(self.historyEditor) }
         updateShortcuts()
@@ -236,10 +174,13 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         for entry in [ChatEntry.composer,.history] {
             let state = inputStates[entry] ?? ChatInputState()
             let hint = shortcut.hint
-            let button = entry == .composer ? composerView.composerButton! : historyButton!
-            button.title = L10n.text(.conversation,"chatViewLayout.configureSendButton.text"); button.keyEquivalent = ""
-            button.hoverHelp = hint
-            button.isEnabled = state.canSend(models:modelSettings(entry))
+            let enabled = state.canSend(models:modelSettings(entry))
+            if entry == .composer {
+                composerView.setSend(enabled:enabled,help:hint)
+            } else {
+                if detailState.shortcut != hint { detailState.shortcut = hint }
+                if detailState.canSend != enabled { detailState.canSend = enabled }
+            }
             editor(entry).setAccessibilityHelp(hint)
         }
     }
@@ -291,16 +232,21 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         confirmDeleteConversation(selected)
     }
     private func resizeHistoryInput() {
-        guard let height = historyInputHeight else {return}
-        height.constant = min(160,max(76,historyInput.contentHeight.rounded(.up)))
+        guard let historyInput else {return}
+        let height = min(160,max(76,historyInput.contentHeight.rounded(.up)))
+        if detailState.inputHeight != height { detailState.inputHeight = height }
     }
     private func layoutHistoryModel() {
         guard history.isVisible && !history.isMiniaturized else {return}
-        let model:ModelSummaryButton = historyModel.isHidden ? inheritedSettings : historyModel
-        let actions = [historyRetrySettings!,historyStop!,historyCheck!,historyButton!].filter {!$0.isHidden}
-        let actionWidth = actions.reduce(CGFloat.zero) {$0+$1.intrinsicContentSize.width.rounded(.up)}
-        // 输入区两侧各留 20pt，同一行还有模型框、弹性间隔与当前可见的按钮。
-        let detailWidth = max(520,model.layoutWidth+actionWidth+historyModelRow.spacing*CGFloat(actions.count+1)+40)
+        let model: ModelSummaryButton = detailState.actions.external ? inheritedSettings : historyModel
+        let width = model.layoutWidth
+        if width != detailState.modelWidth { detailState.modelWidth = width }
+        var titles = [L10n.text(.conversation,"chatViewLayout.configureSendButton.text")]
+        if let stop = detailState.actions.stopTitle { titles.append(stop) }
+        if detailState.actions.check { titles.append(L10n.text(.conversation,"chatWindow.button.3")) }
+        if detailState.actions.canRetry { titles.append(L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle")) }
+        let actionWidth = titles.reduce(CGFloat.zero) { $0 + ($1 as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:13)]).width + 32 }
+        let detailWidth = max(520,width + actionWidth + 12 * CGFloat(titles.count + 1) + 40)
         historyDetailItem.minimumThickness = detailWidth
         let historyWidth = max(800,detailWidth+180)
         history.contentMinSize = NSSize(width:historyWidth,height:600)
@@ -336,12 +282,13 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         for (index,range) in findMatches.enumerated() {
             layout.addTemporaryAttribute(.backgroundColor,value:AppAccent.color.withAlphaComponent(index == matchIndex ? 0.38 : 0.18),forCharacterRange:range)
         }
-        [matchLabel,previousMatch!,nextMatch!].forEach {$0.isHidden = !searching}
-        previousMatch.isEnabled = !findMatches.isEmpty; nextMatch.isEnabled = !findMatches.isEmpty
+        var match: HistoryDetailState.Match?
         if searching {
             let titleHit = conversations.first(where:{$0.key == selected}).map {!HistorySearch.ranges(in:$0.title,query:searchField.stringValue).isEmpty} ?? false
-            matchLabel.stringValue = findMatches.isEmpty ? (titleHit ? L10n.text(.conversation,"chatWindow.updateSearchHighlights.text") : L10n.text(.conversation,"chatWindow.updateSearchHighlights.text.2")) : "\(matchIndex+1) / \(findMatches.count)"
+            let text = findMatches.isEmpty ? L10n.text(.conversation,titleHit ? "chatWindow.updateSearchHighlights.text" : "chatWindow.updateSearchHighlights.text.2") : "\(matchIndex+1) / \(findMatches.count)"
+            match = .init(text:text,canNavigate:!findMatches.isEmpty)
         }
+        if detailState.match != match { detailState.match = match }
         if reveal,!findMatches.isEmpty {transcript.scrollRangeToVisible(findMatches[matchIndex])}
     }
     private func refreshList(changed:Conversation? = nil) {
@@ -370,33 +317,16 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
                 searchDataSignature = signature
             }
         }
-        noSearchResults.isHidden = !searching || !visibleConversations.isEmpty
-        let snapshot = visibleConversations.map {$0.key+"\u{0}"+$0.title+"\u{0}"+(snippets[$0.key] ?? "")+"\u{0}"+searchField.stringValue}
-        updatingList = true
-        if snapshot != listSnapshot {list.reloadData(); list.noteHeightOfRows(withIndexesChanged:IndexSet(integersIn:0..<visibleConversations.count)); listSnapshot = snapshot}
-        if let row = visibleConversations.firstIndex(where:{$0.key == selected}) {
-            if list.selectedRow != row {list.selectRowIndexes(IndexSet(integer:row),byExtendingSelection:false)}
-        } else {list.deselectAll(nil)}
-        updatingList = false
-        list.setAccessibilityLabel(searchField.stringValue.isEmpty ? L10n.text(.conversation,"chatWindow.text") : L10n.format(.conversation,"chatWindow.refreshList.text",String(describing:visibleConversations.count)))
+        let rows = visibleConversations.map { ConversationListRow($0, snippet: snippets[$0.key]) }
+        if sidebarState.rows != rows { sidebarState.rows = rows }
+        let selection = rows.first(where: { $0.id == selected })?.id
+        if sidebarState.selection != selection { sidebarState.selection = selection }
+        if sidebarState.query != query { sidebarState.query = query }
+        let readOnly = inputStates[.history]?.readOnly == true
+        if sidebarState.readOnly != readOnly { sidebarState.readOnly = readOnly }
     }
-    private func conversationMenu(_ row:Int) -> NSMenu? {
-        guard visibleConversations.indices.contains(row) else {return nil}
-        let conversation = visibleConversations[row], menu = NSMenu()
-        menu.autoenablesItems = false
-        for (title,action) in [(L10n.text(.conversation,"chatWindow.conversationMenu.text"),#selector(renameConversation(_:))),(L10n.text(.conversation,"chatWindow.conversationMenu.text.2"),#selector(syncConversationTitle(_:)))] {
-            let item = NSMenuItem(title:title,action:action,keyEquivalent:"")
-            item.target = self; item.representedObject = conversation.key
-            if action == #selector(syncConversationTitle(_:)) {item.isEnabled = conversation.threadID != nil}
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        let delete = NSMenuItem(title:L10n.text(.conversation,"chatWindow.toolbar.label.4"),action:#selector(deleteConversation(_:)),keyEquivalent:"")
-        delete.target = self; delete.representedObject = conversation.key; delete.isEnabled = inputStates[.history]?.readOnly != true; menu.addItem(delete)
-        return menu
-    }
-    @objc private func renameConversation(_ item:NSMenuItem) {
-        guard let key = item.representedObject as? String,let conversation = conversations.first(where:{$0.key == key}) else {return}
+    private func renameConversation(_ key: String) {
+        guard let conversation = conversations.first(where: { $0.key == key }) else { return }
         let alert = NSAlert(); alert.messageText = L10n.text(.conversation,"chatWindow.renameConversation.messageText")
         alert.informativeText = L10n.text(.conversation,"chatWindow.renameConversation.informativeText")
         let field = NSTextField(string:conversation.title)
@@ -409,13 +339,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             if !title.isEmpty {self?.onRename(key,title)}
         }
         alert.window.makeFirstResponder(field); field.selectText(nil)
-    }
-    @objc private func syncConversationTitle(_ item:NSMenuItem) {
-        if let key = item.representedObject as? String {onSyncTitle(key)}
-    }
-    @objc private func deleteConversation(_ item:NSMenuItem) {
-        guard let key = item.representedObject as? String else {return}
-        confirmDeleteConversation(key)
     }
     private func confirmDeleteConversation(_ key:String) {
         guard inputStates[.history]?.readOnly != true,let conversation = conversations.first(where:{$0.key == key}) else {return}
@@ -471,8 +394,9 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         if historyVisible {order.update(conversationSource)}
         inheritedSettings.update(settings:historyState.modelSettings,conversation:selected,notice:historyState.modelNote)
         refreshList()
-        sourceLabel.stringValue = selected.title
-        sourceLabel.hoverHelp = selected.kind.title+L10n.format(.conversation,"chatWindow.refresh.text",String(describing:selected.turns.count))+selected.title
+        if detailState.title != selected.title { detailState.title = selected.title }
+        let help = selected.kind.title+L10n.format(.conversation,"chatWindow.refresh.text",String(describing:selected.turns.count))+selected.title
+        if detailState.titleHelp != help { detailState.titleHelp = help }
         workspaceStatus.update(conversation:selected,executing:historyState.executing,visible:historyVisible)
         if historyVisible {history.toolbar?.validateVisibleItems()}
         historyEditor.placeholder = selected.external ? L10n.text(.conversation,"chatWindow.refresh.text.2") : historyPlaceholder
@@ -485,20 +409,15 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
             pickerOrder.update(self.conversationSource.filter {$0.kind == kind})
             return pickerOrder.conversations
         }
-        historyButton.emphasize()
         historyModel.isEnabled = historyState.canEdit && !selected.external
-        historyModel.isHidden = selected.external; inheritedSettings.isHidden = !selected.external
-        historyRetrySettings.isHidden = !selected.external || !historyState.showsModelRetry
-        historyRetrySettings.isEnabled = !historyState.sending
-        historyStop.isEnabled = !historyState.stopping
-        historyStop.title = historyState.desktopPreparing ? L10n.text(.conversation,"chatWindow.refresh.heading") : historyState.stopping ? L10n.text(.conversation,"chatWindow.refresh.heading.2") : L10n.text(.conversation,"chatWindow.button.2")
-        historyStop.isHidden = !historyState.ownsRunningTask && !historyState.desktopPreparing; historyCheck.isHidden = !historyState.unconfirmed
-        historyStatus.stringValue = historyState.historyNote
-        historySteeringHint.isHidden = !historyState.showsSteeringHint
-        historyStatus.isHidden = historyState.showsSteeringHint
-        let statusHelp = historyState.replyNote ?? historyState.historyNote
-        let showsMore = statusHelp != historyState.historyNote
-        historyStatus.setHoverHelp(statusHelp) { [weak historyStatus] in showsMore || historyStatus?.hasTruncatedText == true }
+        let title = L10n.text(.conversation, historyState.desktopPreparing ? "chatWindow.refresh.heading" : historyState.stopping ? "chatWindow.refresh.heading.2" : "chatWindow.button.2")
+        let actions = HistoryDetailState.Actions(external:selected.external,canRetry:selected.external && historyState.showsModelRetry,
+            retryEnabled:!historyState.sending,stopTitle:historyState.ownsRunningTask || historyState.desktopPreparing ? title : nil,
+            stopEnabled:!historyState.stopping,check:historyState.unconfirmed,steering:historyState.showsSteeringHint)
+        if detailState.actions != actions { detailState.actions = actions }
+        if detailState.status != historyState.historyNote { detailState.status = historyState.historyNote }
+        let helpText = historyState.replyNote ?? historyState.historyNote
+        if detailState.statusHelp != helpText { detailState.statusHelp = helpText }
         history.title = selected.title.split(whereSeparator:{$0.isWhitespace}).joined(separator:" "); history.subtitle = selected.kind.title
         if historyVisible {resizeHistoryInput()}
         updateShortcuts()
@@ -541,11 +460,10 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         let turns = Array(selected.turns[range])
         onHistoryPage(selected,turns)
         let pageChanged = renderedPageStart != range.lowerBound
-        pageNavigation.setEnabled(range.lowerBound > 0,forSegment:0)
-        pageNavigation.setEnabled(range.upperBound < selected.turns.count,forSegment:1)
-        pageNavigation.isHidden = selected.turns.count <= HistoryPageWindow.size
-        pageRow.isHidden = pageNavigation.isHidden
-        pageLabel.stringValue = turns.isEmpty ? L10n.text(.conversation,"chatWindow.refreshTranscript.text") : pageNavigation.isHidden ? L10n.format(.conversation,"chatWindow.refreshTranscript.text.2",String(describing:selected.turns.count)) : L10n.format(.conversation,"chatWindow.refreshTranscript.text.3",String(describing:range.lowerBound+1),String(describing:range.upperBound),String(describing:selected.turns.count))
+        let page: HistoryDetailState.Page? = selected.turns.count > HistoryPageWindow.size ? .init(
+            text:L10n.format(.conversation,"chatWindow.refreshTranscript.text.3",String(range.lowerBound+1),String(range.upperBound),String(selected.turns.count)),
+            hasPrevious:range.lowerBound > 0,hasNext:range.upperBound < selected.turns.count) : nil
+        if detailState.page != page { detailState.page = page }
         let signature = transcriptRenderer.style(selected) + turns.flatMap {[ $0.key ] + transcriptRenderer.turnSignature($0)}
         let contentChanged = selectionChanged || pageChanged || signature != renderedTranscriptSignature
         if contentChanged {
@@ -565,27 +483,13 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     }
     @objc private func accentChanged() {
         transcriptRenderer.invalidate()
-        list.needsDisplay = true; list.enumerateAvailableRowViews {row,_ in row.needsDisplay = true}; renderedTranscriptSignature = []
+        renderedTranscriptSignature = []
         refreshVisibleHistory()
     }
     @objc private func historyScrolled(_ notification:Notification) {
         guard let clip = notification.object as? NSClipView else {return}
-        readingEdge.isHidden = clip.bounds.minY <= 0
-    }
-    func numberOfRows(in tableView: NSTableView) -> Int { visibleConversations.count }
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let c = visibleConversations[row]
-        return HistoryConversationCell(title:c.title,external:c.external,snippet:snippets[c.key],query:searchField.stringValue)
-    }
-    func tableView(_ tableView:NSTableView,heightOfRow row:Int) -> CGFloat {searching ? 86 : 50}
-    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {AccentHistoryRow()}
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        guard !updatingList else { return }
-        let row = list.selectedRow
-        guard row >= 0 && row < visibleConversations.count else { return }
-        let key = visibleConversations[row].key
-        guard key != selected else { return }
-        onSelect(key)
+        let scrolled = clip.bounds.minY > 0
+        if detailState.scrolled != scrolled { detailState.scrolled = scrolled }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender == composer {hideComposer(); return false}
@@ -595,10 +499,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
     func invalidateHistoryDisplay() {
         transcriptRenderer.invalidate(); renderedTranscriptSignature.removeAll()
         renderedConversation = nil; searchDataSignature.removeAll()
-    }
-    @objc private func changeHistoryPage(_ sender:NSSegmentedControl) {
-        guard sender.selectedSegment >= 0 else {return}
-        moveHistoryPage(sender.selectedSegment == 0 ? -1 : 1)
     }
     private func moveHistoryPage(_ direction:Int) {
         guard let current = conversations.first(where:{$0.key == selected}) else {return}
@@ -612,7 +512,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSTableViewDataSource, NS
         renderedTranscriptSignature.removeAll(); renderedConversation = nil
         renderedPageStart = nil; pageConversation = nil; pageQuery = nil
         searchDataSignature.removeAll(); snippets.removeAll()
-        order = ConversationOrder(); visibleConversations.removeAll(); listSnapshot.removeAll(); list.reloadData()
+        order = ConversationOrder(); visibleConversations.removeAll(); sidebarState.rows = []; sidebarState.selection = nil
         findMatches.removeAll(); matchIndex = 0
         transcript.releaseRenderedContent()
         onReleaseHistory()

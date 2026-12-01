@@ -132,7 +132,7 @@ final class ChatController {
                 return
             }
             TerminalMonitor.active?.write(.history,L10n.text(.conversation,"chatController.self.text.2")+TerminalMonitor.errorCode(error),.error)
-            self.saveError = error.localizedDescription; self.ui.status.stringValue = L10n.text(.conversation,"chatController.text"); self.ui.status.isHidden = false
+            self.saveError = error.localizedDescription; self.ui.setComposerStatus(L10n.text(.conversation,"chatController.text"))
             guard !self.closing else {return}
             RecoveryWindow.show(id:"history-save",report:RecoveryReport(title:L10n.text(.conversation,"chatController.title"),message:L10n.text(.conversation,"chatController.message.2"),module:L10n.text(.conversation,"chatController.reportHistoryReadFailure.text"),operation:L10n.text(.conversation,"chatController.text.2"),error:error),actionTitle:L10n.text(.conversation,"chatController.actionTitle")) { [weak self] in self?.store.retrySave() }
         }
@@ -307,7 +307,7 @@ final class ChatController {
                         if let id = turn.id,let input = inputs[id] {turn.input = input; changed = true}
                     }
                 case .failure(let error):
-                    self.ui.historyStatus.stringValue = L10n.text(.conversation,"chatController.loadHistoryInputs.text")+error.localizedDescription
+                    self.ui.setHistoryStatus(L10n.text(.conversation,"chatController.loadHistoryInputs.text")+error.localizedDescription)
                 }
                 switch usages {
                 case .success(let values):
@@ -317,7 +317,7 @@ final class ChatController {
                             turn.tokenUsage = value.usage; turn.tokenUsageError = value.error; changed = true
                         }
                     }
-                case .failure(let error):self.ui.historyStatus.stringValue = L10n.text(.conversation,"chatController.failure")+error.localizedDescription
+                case .failure(let error):self.ui.setHistoryStatus(L10n.text(.conversation,"chatController.failure")+error.localizedDescription)
                 }
                 if changed {self.persist()}
             }

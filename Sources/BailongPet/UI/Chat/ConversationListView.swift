@@ -1,0 +1,92 @@
+import SwiftUI
+
+struct ConversationListRow: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let kind: ConversationKind
+    let snippet: String?
+    let canSyncTitle: Bool
+
+    init(_ conversation: Conversation, snippet: String?) {
+        id = conversation.key
+        title = conversation.title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        kind = conversation.kind
+        self.snippet = snippet
+        canSyncTitle = conversation.threadID != nil
+    }
+}
+
+struct ConversationRowLabel: View {
+    let row: ConversationListRow
+    let query: String
+
+    private func highlighted(_ text: String) -> AttributedString {
+        var result = AttributedString(text)
+        for match in HistorySearch.ranges(in: text, query: query) {
+            guard let range = Range(match, in: text), let start = AttributedString.Index(range.lowerBound, within: result),
+                  let end = AttributedString.Index(range.upperBound, within: result) else { continue }
+            result[start..<end].inlinePresentationIntent = .stronglyEmphasized
+            result[start..<end].backgroundColor = Color(nsColor: AppAccent.color).opacity(0.2)
+        }
+        return result
+    }
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(highlighted(row.title)).lineLimit(1)
+                Text(row.kind.title).font(.caption).foregroundStyle(.secondary)
+                if let snippet = row.snippet {
+                    Text(highlighted(snippet)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+        } icon: {
+            Image(systemName: row.kind.symbol)
+        }
+        .padding(.vertical, 3)
+        .help([row.title, row.snippet].compactMap { $0 }.joined(separator: "\n"))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+final class HistorySidebarState: ObservableObject {
+    @Published var rows = [ConversationListRow]()
+    @Published var selection: String?
+    @Published var query = ""
+    @Published var readOnly = false
+}
+
+struct HistorySidebar: View {
+    @ObservedObject var state: HistorySidebarState
+    let select: (String) -> Void
+    let revealMatch: () -> Void
+    let rename: (String) -> Void
+    let sync: (String) -> Void
+    let delete: (String) -> Void
+
+    var body: some View {
+        List(selection: Binding<String?>(get: { state.selection }, set: { key in
+            if let key, key != state.selection { select(key) }
+        })) {
+            ForEach(state.rows) { row in
+                ConversationRowLabel(row: row, query: state.query)
+                    .tag(row.id)
+                    .simultaneousGesture(TapGesture().onEnded { if state.selection == row.id { revealMatch() } })
+                    .contextMenu {
+                        Button(L10n.text(.conversation, "chatWindow.conversationMenu.text")) { rename(row.id) }
+                        Button(L10n.text(.conversation, "chatWindow.conversationMenu.text.2")) { sync(row.id) }.disabled(!row.canSyncTitle)
+                        Divider()
+                        Button(L10n.text(.conversation, "chatWindow.toolbar.label.4"), role: .destructive) { delete(row.id) }.disabled(state.readOnly)
+                    }
+            }
+        }
+        .listStyle(.sidebar)
+        .overlay(alignment: .top) {
+            if !state.query.isEmpty && state.rows.isEmpty {
+                Text(L10n.text(.conversation, "chatWindow.noSearchResults")).foregroundStyle(.secondary).padding()
+            }
+        }
+        .accessibilityLabel(state.query.isEmpty ? L10n.text(.conversation, "chatWindow.text")
+                            : L10n.format(.conversation, "chatWindow.refreshList.text", String(state.rows.count)))
+        .modifier(PetAccentTint())
+    }
+}

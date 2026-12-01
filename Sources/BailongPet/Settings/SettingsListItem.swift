@@ -69,17 +69,4 @@ struct SettingsListItem {
         .init(section:section,group:group,title:title,keywords:keywords,itemID:id,anchorTitle:id)
     }
 
-    func lineEditor(in form:SettingsForm,onPreview:@escaping () -> Void) -> NSView? {
-        let button = preview.map { _ in form.animationPreviewButton(title,compact:true,action:onPreview) }
-        switch kind {
-        case .template(let key,_):
-            return form.text(title,key,limit:ConversationLines.limit(key),action:button)
-        case .interaction(let clip):
-            let prefs = form.preferences
-            return form.entry(title,value:summary(prefs),emptyFallback:prefs.templateSource(clip.localizedLine ?? ""),limit:120,action:button) {
-                prefs.setLine($0,for:clip.id)
-            }
-        case .animation:return nil
-        }
-    }
 }

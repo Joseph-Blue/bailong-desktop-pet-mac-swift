@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 enum WorkspaceDiffTarget {
     case git(directory:String,snapshot:GitWorkspaceStatus,entry:GitWorkspaceStatus.Entry)
@@ -62,16 +62,11 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
     private weak var anchor:NSView?, sourceWindow:NSWindow?, popover:AnchoredPopover?
     private let dismissal = PopoverDismissal()
     private let files = NSPopUpButton()
-    private let message = NSTextField(wrappingLabelWithString:""), operations = NSPopUpButton()
+    private let operations = NSPopUpButton()
     private let scroll = WorkspaceDiffPane(), right = WorkspaceDiffPane()
-    private let content = NSView()
-    private let counts = NSTextField(labelWithString:"")
-    private lazy var previousButton = makeAction("previous",symbol:"chevron.up",action:#selector(previousChange))
-    private lazy var nextButton = makeAction("next",symbol:"chevron.down",action:#selector(nextChange))
-    private lazy var copyButton = makeAction("copy",symbol:"doc.on.doc",action:#selector(copyPatch))
-    private lazy var refreshButton = makeAction("refresh",symbol:"arrow.clockwise",action:#selector(refresh))
-    private lazy var layoutMode = NSSegmentedControl(labels:[L10n.text(.workspace,"workspaceDiff.inline"),
-        L10n.text(.workspace,"workspaceDiff.sideBySide")],trackingMode:.selectOne,target:self,action:#selector(changeLayout))
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    private var message: String?
+    private var counts = NSAttributedString(string: "")
     private var splitComparison = WorkspaceDiffPopover.prefersSplit
     private var expandedContext = Set<Int>(), aligningScroll = false
     private var rows = [Row](), selected:FileKey?, operationIndex = 0
@@ -82,8 +77,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
     private var patch:WorkspaceDiffPatch?, hunks = [NSRange](), activeHunk:Int?
 
     override func loadView() {
-        let view = NSView(), separator = NSBox(); separator.boxType = .separator
-        view.frame.size = preferredContentSize
+        host.sizingOptions = []; host.setFrameSize(preferredContentSize)
         files.target = self; files.action = #selector(changeFile)
         files.autoenablesItems = false; files.controlSize = .small
         files.font = .systemFont(ofSize:NSFont.systemFontSize(for:.small))
@@ -94,48 +88,53 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         operations.controlSize = .small
         operations.setAccessibilityLabel(L10n.text(.workspace,"workspaceDiff.operations"))
         operations.setContentCompressionResistancePriority(.required,for:.horizontal)
-        let diffActions = NSStackView(views:[previousButton,nextButton,copyButton])
-        diffActions.alignment = .centerY; diffActions.spacing = 2
-        let header = NSStackView(views:[files,diffActions,counts,NSView(),operations,layoutMode,refreshButton])
-        header.alignment = .centerY; header.spacing = 8
-        header.edgeInsets = NSEdgeInsets(top:8,left:10,bottom:8,right:10)
-        counts.setContentCompressionResistancePriority(.required,for:.horizontal)
-        updateActionButtons()
-        layoutMode.controlSize = .small
-        layoutMode.selectedSegment = splitComparison ? 1 : 0
-        layoutMode.setAccessibilityLabel(L10n.text(.workspace,"workspaceDiff.layout"))
-        layoutMode.setContentCompressionResistancePriority(.required,for:.horizontal)
-
-        message.textColor = .secondaryLabelColor
-        message.alignment = .center; message.isSelectable = true
-        let columns = NSStackView(views:[scroll,right]); columns.distribution = .fillEqually; columns.spacing = 1
         for (pane,key) in [(scroll,"workspaceDiff.before"),(right,"workspaceDiff.after")] {
             pane.code.delegate = self
             pane.code.setAccessibilityLabel(L10n.text(.workspace,key))
             NotificationCenter.default.addObserver(self,selector:#selector(scrollBoundsChanged(_:)),
                 name:NSView.boundsDidChangeNotification,object:pane.contentView)
         }
-        columns.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(columns)
-        NSLayoutConstraint.activate([
-            columns.topAnchor.constraint(equalTo:content.topAnchor),columns.bottomAnchor.constraint(equalTo:content.bottomAnchor),
-            columns.leadingAnchor.constraint(equalTo:content.leadingAnchor),columns.trailingAnchor.constraint(equalTo:content.trailingAnchor)
-        ])
-        right.isHidden = true
+        view = host
+        updateActionButtons()
+    }
 
-        for child in [header,separator,content,message] {
-            child.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(child)
-        }
-        NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo:view.topAnchor),header.leadingAnchor.constraint(equalTo:view.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo:view.trailingAnchor),
-            separator.topAnchor.constraint(equalTo:header.bottomAnchor),separator.leadingAnchor.constraint(equalTo:view.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo:view.trailingAnchor),
-            content.topAnchor.constraint(equalTo:separator.bottomAnchor),content.leadingAnchor.constraint(equalTo:view.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo:view.trailingAnchor),content.bottomAnchor.constraint(equalTo:view.bottomAnchor),
-            message.centerXAnchor.constraint(equalTo:content.centerXAnchor),message.centerYAnchor.constraint(equalTo:content.centerYAnchor),
-            message.widthAnchor.constraint(lessThanOrEqualTo:content.widthAnchor,constant:-40)
-        ])
-        self.view = view
+    private func action(_ key: String, _ symbol: String, enabled: Bool = true, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) { Image(systemName: symbol).frame(width: 18, height: 18) }
+            .buttonStyle(.plain).disabled(!enabled).accessibilityLabel(L10n.text(.workspace,"workspaceDiff."+key))
+            .help(L10n.text(.workspace,"workspaceDiff."+key))
+    }
+
+    private func updateActionButtons() {
+        let split = Binding(get: { [weak self] in self?.splitComparison ?? false }, set: { [weak self] value in
+            guard let self, value != splitComparison else { return }
+            splitComparison = value; Self.prefersSplit = value
+            renderReview(preservingPosition:true,resetHorizontal:true)
+        })
+        host.rootView = AnyView(VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                NativeControl(view: files).frame(minWidth: 55, maxWidth: .infinity)
+                HStack(spacing: 2) {
+                    action("previous","chevron.up",enabled: !hunks.isEmpty) { [weak self] in self?.goToChange(previous:true) }
+                    action("next","chevron.down",enabled: !hunks.isEmpty) { [weak self] in self?.goToChange(previous:false) }
+                    action("copy","doc.on.doc",enabled: patch?.binary == false) { [weak self] in self?.copyPatch() }
+                }
+                if counts.length > 0 { Text(AttributedString(counts)).fixedSize() }
+                if !operations.isHidden { NativeControl(view: operations).fixedSize() }
+                Picker(L10n.text(.workspace,"workspaceDiff.layout"), selection: split) {
+                    Text(L10n.text(.workspace,"workspaceDiff.inline")).tag(false)
+                    Text(L10n.text(.workspace,"workspaceDiff.sideBySide")).tag(true)
+                }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                if monitor != nil { action("refresh","arrow.clockwise",enabled: request == nil) { [weak self] in self?.monitor?.refresh() } }
+            }.controlSize(.small).padding(.horizontal,10).padding(.vertical,8)
+            Divider()
+            if let message { Text(message).foregroundStyle(.secondary).textSelection(.enabled).padding(20).frame(maxWidth:.infinity,maxHeight:.infinity) }
+            else {
+                HStack(spacing: 1) {
+                    FlexibleNativeControl(view: scroll)
+                    if splitComparison { FlexibleNativeControl(view: right) }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+        }.modifier(PetAccentTint()))
     }
 
     private func present(_ target:WorkspaceDiffTarget) {
@@ -271,9 +270,9 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
     }
 
     private func showMessage(_ text:String) {
-        message.stringValue = text; message.isHidden = false
-        content.isHidden = true; patch = nil; hunks = []; activeHunk = nil; expandedContext = []
-        counts.isHidden = true
+        message = text
+        patch = nil; hunks = []; activeHunk = nil; expandedContext = []
+        counts = NSAttributedString(string: "")
         scroll.clear(); right.clear()
         updateActionButtons()
     }
@@ -285,8 +284,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
             if line.kind == .addition {lines.added += 1}
             if line.kind == .deletion {lines.removed += 1}
         }
-        counts.attributedStringValue = FileEditRendering.counts(lines,font:.systemFont(ofSize:11))
-        counts.isHidden = lines.added == 0 && lines.removed == 0
+        counts = lines.added == 0 && lines.removed == 0 ? NSAttributedString(string: "") : FileEditRendering.counts(lines,font:.systemFont(ofSize:11))
         renderReview(preservingPosition:preservingPosition)
     }
 
@@ -296,10 +294,9 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         let origin = preservingPosition ? scroll.contentView.bounds.origin : .zero
         let rightOrigin = preservingPosition ? right.contentView.bounds.origin : .zero
         let review = WorkspaceDiffReview(patch:patch,expanded:expandedContext)
-        content.isHidden = review.rows.isEmpty
-        message.isHidden = !content.isHidden
-        if content.isHidden {
-            message.stringValue = patch.binary ? terms.text("workspaceDiff.binary") : L10n.text(.workspace,"workspaceDiff.noText")
+        message = nil
+        if review.rows.isEmpty {
+            message = patch.binary ? terms.text("workspaceDiff.binary") : L10n.text(.workspace,"workspaceDiff.noText")
             hunks = []; scroll.clear(); right.clear()
             return
         }
@@ -309,13 +306,12 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         defer {aligningScroll = false}
         scroll.autohidesScrollers = !splitComparison
         right.autohidesScrollers = !splitComparison
-        right.isHidden = !splitComparison
         scroll.code.setAccessibilityLabel(L10n.text(.workspace,splitComparison ? "workspaceDiff.before" : "workspaceDiff.title"))
         if splitComparison {
             right.show(WorkspaceDiffDocument(review,side:.after,path:selected.path))
         } else {right.clear()}
         scroll.show(primary); hunks = primary.changes
-        content.layoutSubtreeIfNeeded()
+        updateActionButtons(); host.layoutSubtreeIfNeeded()
         let reset = !preservingPosition || resetHorizontal
         scroll.scroll(to:origin,resetHorizontal:reset)
         if splitComparison {right.scroll(to:NSPoint(x:rightOrigin.x,y:scroll.contentView.bounds.minY),resetHorizontal:reset)}
@@ -331,11 +327,6 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         target.scroll(to:NSPoint(x:bounds.minX,y:source.bounds.minY))
         aligningScroll = false
     }
-    @objc private func changeLayout() {
-        splitComparison = layoutMode.selectedSegment == 1
-        Self.prefersSplit = splitComparison
-        renderReview(preservingPosition:true,resetHorizontal:true)
-    }
     func textView(_ textView:NSTextView,clickedOnLink link:Any,at charIndex:Int) -> Bool {
         let prefix = "bailong-diff-context:"
         let value = (link as? URL)?.absoluteString ?? (link as? String) ?? ""
@@ -348,9 +339,6 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         operationIndex = operations.indexOfSelectedItem
         loadSelection(preservingPosition:false)
     }
-    @objc private func refresh() {monitor?.refresh()}
-    @objc private func previousChange() {goToChange(previous:true)}
-    @objc private func nextChange() {goToChange(previous:false)}
     private func goToChange(previous:Bool) {
         guard !hunks.isEmpty else {return}
         let index = activeHunk.map {($0+(previous ? -1 : 1)+hunks.count)%hunks.count} ?? (previous ? hunks.count-1 : 0)
@@ -364,26 +352,6 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         NSPasteboard.general.setString(patch.text,forType:.string)
     }
 
-    private func makeAction(_ key:String,symbol:String,action:Selector) -> HoverIconButton {
-        let label = L10n.text(.workspace,"workspaceDiff."+key)
-        let button = HoverIconButton(symbol:symbol,label:label)
-        button.controlSize = .small
-        button.symbolConfiguration = .init(pointSize:NSFont.systemFontSize(for:.small),weight:.semibold)
-        button.hoverCornerRadius = 5
-        button.hoverHelp = label
-        button.target = self; button.action = action
-        NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant:22),button.heightAnchor.constraint(equalToConstant:22)
-        ])
-        return button
-    }
-    private func updateActionButtons() {
-        previousButton.isEnabled = !hunks.isEmpty
-        nextButton.isEnabled = !hunks.isEmpty
-        copyButton.isEnabled = patch?.binary == false
-        refreshButton.isHidden = monitor == nil
-        refreshButton.isEnabled = request == nil
-    }
     override func cancelOperation(_ sender:Any?) {popover?.close()}
     @objc private func sourceClosed() {popover?.close()}
     func popoverDidClose(_ notification:Notification) {

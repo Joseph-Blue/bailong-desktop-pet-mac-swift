@@ -9,6 +9,7 @@
 "aboutPage.version" = "版本 %1$@ · %2$@";
 "aboutPage.buildType" = "正式版 Release";
 "aboutPage.buildType.2" = "本地构建";
+"aboutPage.uncommitted" = "含未提交改动";
 "aboutPage.copy" = "拷贝提交号";
 "aboutPage.buildContent.text" = "拷贝完整提交号哈希";
 /* 参数 %1$@ = error.localizedDescription */

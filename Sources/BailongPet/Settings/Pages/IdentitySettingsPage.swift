@@ -1,58 +1,10 @@
-import AppKit
+import SwiftUI
 
 enum IdentitySettingsPage {
     static let editWorkingLineTitle = L10n.text(.settings,"identity.editWorkingLineTitle")
     static func workingLineEditTarget(_ prefs:PetPreferences) -> (group:String,key:String) {
         prefs.bool("randomWorkingLines") ? (L10n.text(.settings,"identity.workingLineEditTarget.text"),ConversationLines.working[0].key) : (L10n.text(.settings,"identity.workingLineEditTarget.text.2"),"taskProgressTemplate")
     }
-    static func render(form:SettingsForm,catalog:Catalog?,window:NSWindow,onLinePreview:@escaping (Clip,String) -> Void,
-                       play:@escaping (SettingsListItem) -> Void,reload:@escaping () -> Void) -> SettingsRowViewport? {
-        let preferences = form.preferences
-        func templatePreview(_ title:String,key:String,clip:Clip?) -> ActionButton {
-            let button = form.animationPreviewButton(title,compact:true) { [weak window] in
-                guard let clip,window?.makeFirstResponder(nil) == true else {return}
-                onLinePreview(clip,preferences.statusLine(key))
-            }
-            button.isEnabled = clip != nil
-            return button
-        }
-        form.fill(form.note(L10n.text(.settings,"identity.templatePreview.paragraph")),in:form.content)
-        let names = [form.text(L10n.text(.settings,"identity.names"),"ownerName",placeholder:L10n.text(.settings,"identity.names.2")),form.text(L10n.text(.settings,"identity.names.3"),"petName",placeholder:L10n.text(.settings,"identity.names.4")),form.text(L10n.text(.settings,"identity.names.5"),"customAddress",placeholder:L10n.text(.settings,"identity.names.6"))]
-        form.group(L10n.text(.settings,"identity.templatePreview.text"),names,symbol:"person.2")
-        let greetingPreview = templatePreview(L10n.text(.settings,"identity.greetingPreview"),key:"greetingTemplate",clip:catalog?.variants.first(where:{$0.id == "01"}))
-        form.group(L10n.text(.settings,"identity.templatePreview.text.2"),[form.text(L10n.text(.settings,"identity.greetingPreview"),"greetingTemplate",limit:120,action:greetingPreview)],symbol:"hand.wave")
-        let grouped = Dictionary(grouping:items(catalog:catalog),by:\.group)
-        let previewHeight = greetingPreview.fittingSize.height
-        var lineRows = [IdentityLineRow]()
-        func rows(_ group:String) -> [NSView] {
-            (grouped[group] ?? []).map { item in
-                let row = IdentityLineRow(item:item,preferences:preferences,previewHeight:previewHeight,play:play)
-                lineRows.append(row)
-                return form.searchable(row,title:item.id)
-            }
-        }
-        func restore(_ group:SettingsLineResetGroup) -> NSButton {
-            let button = ActionButton(L10n.text(.settings,"identity.restore.button")) { [weak window] in
-                guard window?.makeFirstResponder(nil) == true else {return}
-                group.restore(in:preferences); reload()
-            }
-            button.controlSize = .small; button.font = .systemFont(ofSize:11)
-            button.setAccessibilityLabel(L10n.text(.settings,"identity.restore.text")+group.title+L10n.text(.settings,"identity.restore.text.2"))
-            return button
-        }
-        form.group(L10n.text(.settings,"identity.workingLineEditTarget.text"),[
-            form.toggle(L10n.text(.settings,"identity.randomWorkingLines.title"),"randomWorkingLines",detail:L10n.text(.settings,"identity.randomWorkingLines.detail"))
-        ] + rows(L10n.text(.settings,"identity.workingLineEditTarget.text")),symbol:"briefcase",action:restore(.working))
-        form.group(L10n.text(.settings,"identity.workingLineEditTarget.text.2"),rows(L10n.text(.settings,"identity.workingLineEditTarget.text.2")),symbol:"checklist")
-        form.group(L10n.text(.settings,"identity.restore.text.3"),rows(L10n.text(.settings,"identity.restore.text.3")),symbol:"bubble.left.and.bubble.right")
-        form.group(L10n.text(.settings,"identity.restore.text.4"),rows(L10n.text(.settings,"identity.restore.text.4")),symbol:AppIcons.quotaSymbol)
-        if grouped[L10n.text(.settings,"identity.restore.text.5")] != nil {
-            form.group(L10n.text(.settings,"identity.restore.text.5"),rows(L10n.text(.settings,"identity.restore.text.5")),symbol:"figure.play",action:restore(.interaction))
-        }
-        guard let scroll = form.content.enclosingScrollView else {return nil}
-        return SettingsRowViewport(rows:lineRows,scroll:scroll)
-    }
-
     static func items(catalog:Catalog?) -> [SettingsListItem] {
         func templates(_ group:String,_ entries:[ConversationLines.Entry]) -> [SettingsListItem] {
             entries.map {.init(group:group,title:$0.title,kind:.template($0.key,preview:nil),keywords:L10n.text(.settings,"identity.templates.keywords")+$0.text)}
@@ -76,64 +28,70 @@ enum IdentitySettingsPage {
     }
 }
 
-private final class IdentityLineRow:NSView,SettingsViewportRow {
-    private let item:SettingsListItem
-    private let preferences:PetPreferences
-    private let play:(SettingsListItem) -> Void
-    private let caption:NSTextField
-    private var editor:(form:SettingsForm,view:NSView)?
-    var isLoaded:Bool {editor != nil}
 
-    init(item:SettingsListItem,preferences:PetPreferences,previewHeight:CGFloat,play:@escaping (SettingsListItem) -> Void) {
-        self.item = item; self.preferences = preferences; self.play = play
-        caption = label(item.title)
-        super.init(frame:.zero)
-        setAccessibilityRole(.group); setAccessibilityLabel(item.title)
-        caption.translatesAutoresizingMaskIntoConstraints = false; addSubview(caption)
-        let captionHeight = caption.fittingSize.height
-        let headerHeight = item.preview == nil ? captionHeight : max(captionHeight,previewHeight)
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant:headerHeight+SettingsForm.multilineEntryHeight+SettingsForm.multilineEntrySpacing),
-            caption.leadingAnchor.constraint(equalTo:leadingAnchor),caption.trailingAnchor.constraint(equalTo:trailingAnchor),
-            caption.topAnchor.constraint(equalTo:topAnchor,constant:(headerHeight-captionHeight)/2)
-        ])
-    }
-    required init?(coder:NSCoder) {fatalError()}
+struct IdentitySettingsView: View {
+    @ObservedObject var preferences: PetPreferences
+    let catalog: Catalog?
+    let window: NSWindow
+    let items: [SettingsListItem]
+    let play: (SettingsListItem) -> Void
+    let onLinePreview: (Clip,String) -> Void
 
-    func loadControls() {
-        guard !isLoaded,let window else {return}
-        let form = SettingsForm(content:NSStackView(),preferences:preferences,window:window)
-        form.reset(section:.identity)
-        let item = item, play = play
-        guard let view = item.lineEditor(in:form,onPreview:{ [weak window] in
-            guard window?.makeFirstResponder(nil) == true else {return}
-            play(item)
-        }) else {return}
-        editor = (form,view)
-        caption.isHidden = true
-        view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo:leadingAnchor),view.trailingAnchor.constraint(equalTo:trailingAnchor),
-            view.topAnchor.constraint(equalTo:topAnchor),view.bottomAnchor.constraint(equalTo:bottomAnchor)
-        ])
-    }
-    func releaseControls() {
-        editor?.view.removeFromSuperview(); editor = nil; caption.isHidden = false
-    }
-
-    override var acceptsFirstResponder:Bool {!isLoaded}
-    override func becomeFirstResponder() -> Bool {
-        guard super.becomeFirstResponder() else {return false}
-        scrollToVisible(bounds); loadControls()
-        DispatchQueue.main.async { [weak self] in
-            guard let self,let window = self.window,window.firstResponder === self,
-                  let field = self.editor?.form.currentTemplateField else {return}
-            window.makeFirstResponder(field)
+    var body: some View {
+        Text(settingsText("identity.templatePreview.paragraph")).font(.callout).foregroundStyle(.secondary)
+        Section {
+            ForEach(SettingsTemplateTokens.items,id: \.setting) { token in
+                let isOwner = token.setting == "ownerName", isPet = token.setting == "petName"
+                let title = settingsText(isOwner ? "identity.names" : isPet ? "identity.names.3" : "identity.names.5")
+                TemplateEntryView(title: title, value: preferences.choiceBinding(token.setting),
+                    placeholder: settingsText(isOwner ? "identity.names.2" : isPet ? "identity.names.4" : "identity.names.6"),
+                    fallback: isOwner ? settingsText("preferences.reset.text") : isPet ? settingsText("identity.names.4") : nil,
+                    limit: 20, allowsTokens: !isPet && !isOwner, identity: token).id(title)
+            }
+        } header: { heading("identity.templatePreview.text","person.2") }
+        Section {
+            let clip = catalog?.variants.first { $0.id == "01" }
+            let title = settingsText("identity.greetingPreview")
+            TemplateEntryView(title: title,value: preferences.choiceBinding("greetingTemplate"),
+                fallback: PetPreferences.defaults["greetingTemplate"] as? String, preview: {
+                    if let clip, window.makeFirstResponder(nil) { onLinePreview(clip,preferences.statusLine("greetingTemplate")) }
+                }, previewEnabled: clip != nil).id(title)
+        } header: { heading("identity.templatePreview.text.2","hand.wave") }
+        let groups = Dictionary(grouping: items, by: \.group)
+        ForEach([("identity.workingLineEditTarget.text","briefcase"),("identity.workingLineEditTarget.text.2","checklist"),
+                 ("identity.restore.text.3","bubble.left.and.bubble.right"),("identity.restore.text.4",AppIcons.quotaSymbol),
+                 ("identity.restore.text.5","figure.play")],id: \.0) { key, symbol in
+            let group = settingsText(key)
+            if let rows = groups[group] {
+                Section {
+                    if key == "identity.workingLineEditTarget.text" {
+                        let title = settingsText("identity.randomWorkingLines.title")
+                        SettingsField(title: title, detail: settingsText("identity.randomWorkingLines.detail")) {
+                            Toggle(title,isOn:preferences.toggleBinding("randomWorkingLines")).labelsHidden().toggleStyle(.switch)
+                        }
+                    }
+                    ForEach(rows, id: \.id) { item in
+                        item.templateEntry(preferences: preferences, preview: item.preview == nil ? nil : {
+                            if window.makeFirstResponder(nil) { play(item) }
+                        }).id(item.id)
+                    }
+                } header: {
+                    HStack {
+                        heading(key,symbol)
+                        Spacer()
+                        if let reset = rows.first?.lineResetGroup {
+                            Button(settingsText("identity.restore.button")) {
+                                if window.makeFirstResponder(nil) { reset.restore(in: preferences) }
+                            }.controlSize(.small)
+                            .accessibilityLabel(settingsText("identity.restore.text") + reset.title + settingsText("identity.restore.text.2"))
+                        }
+                    }
+                }
+            }
         }
-        return true
     }
-    override func accessibilityChildren() -> [Any]? {
-        loadControls()
-        return super.accessibilityChildren()
+    private func heading(_ key: String,_ symbol: String) -> some View {
+        let title = settingsText(key)
+        return Label(title,systemImage:symbol).id(title)
     }
 }

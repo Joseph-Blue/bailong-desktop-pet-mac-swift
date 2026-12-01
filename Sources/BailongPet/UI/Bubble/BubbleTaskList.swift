@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 struct BubbleTaskSummary: Equatable {
     let key:String, title:String, threadID:String?, status:String
@@ -21,6 +21,7 @@ struct BubbleTaskOverview: Equatable {
 // 平面列表嵌入气泡正文，整行可点击；不为每个任务添加卡片边框。
 final class BubbleTaskList: NSView {
     override var isFlipped:Bool {true}
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
     var provider:() -> BubbleTaskOverview = {BubbleTaskOverview()}
     var onResize:((CGFloat) -> Void)?
     private var timer:Timer?
@@ -36,6 +37,7 @@ final class BubbleTaskList: NSView {
     init(width:CGFloat,scale:CGFloat,provider:@escaping () -> BubbleTaskOverview) {
         self.scale = scale; self.provider = provider
         super.init(frame:NSRect(x:0,y:0,width:width,height:1))
+        addSubview(host)
         rebuild()
     }
     required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
@@ -61,46 +63,49 @@ final class BubbleTaskList: NSView {
         let limit = Int(PetPreferences.shared.number("recentTaskCount"))
         defer {
             let visible = showInfo && window?.isVisible == true && !isHiddenOrHasHiddenAncestor
-            for row in rows {row.setMetadataVisible(visible && (!row.visibleRect.isEmpty || row.hasPresentedDetails))}
+            for row in rows {row.setMetadataVisible(visible && (row.isOnscreen || row.hasPresentedDetails))}
             if let monitor = TerminalMonitor.active,window?.isVisible == true,!isHiddenOrHasHiddenAncestor {
-                for row in rows where row.task.active && !row.visibleRect.isEmpty {row.recordActivity(in:monitor)}
+                for row in rows where row.task.active && row.isOnscreen {row.recordActivity(in:monitor)}
             }
         }
-        guard incoming != overview || limit != recentLimit || showInfo != showsTaskInfo || metadataLayoutDirty || renderedWidth != bounds.width || subviews.isEmpty else {return}
+        guard incoming != overview || limit != recentLimit || showInfo != showsTaskInfo || metadataLayoutDirty || renderedWidth != bounds.width else { return }
         metadataLayoutDirty = false; renderedWidth = bounds.width
         overview = incoming; showsTaskInfo = showInfo; recentLimit = limit
-        let records = incoming.tasks; let previousRows = rows; subviews.filter {!($0 is BubbleTaskRow)}.forEach {$0.removeFromSuperview()}; rows = []
-        var y:CGFloat = 0
-        let labelBounds = NSRect(x:0,y:0,width:bounds.width,height:.greatestFiniteMagnitude)
-        for (index,section) in [(L10n.text(.tasks,"overview.rebuild.text"),records.filter(\.active)),(L10n.text(.tasks,"overview.rebuild.text.2"),Array(records.filter {!$0.active}.prefix(limit)))].enumerated() {
-            if index > 0 {y += 6*scale}
-            let heading = label(section.0,bold:true); heading.font = .systemFont(ofSize:12*scale,weight:.medium)
-            let headingHeight = ceil(heading.cell!.cellSize(forBounds:labelBounds).height)
-            heading.frame = NSRect(x:0,y:y,width:bounds.width,height:headingHeight); addSubview(heading); y += headingHeight+scale
-            if section.1.isEmpty {
-                let empty = label(incoming.status ?? (index == 0 ? L10n.text(.tasks,"overview.empty") : L10n.text(.tasks,"overview.empty.2")))
-                empty.font = .systemFont(ofSize:11*scale); empty.textColor = .secondaryLabelColor
-                let height = ceil(empty.cell!.cellSize(forBounds:labelBounds).height)
-                empty.frame = NSRect(x:0,y:y,width:bounds.width,height:height); addSubview(empty); y += height
-            }
-            for (rowIndex,task) in section.1.enumerated() {
-                if rowIndex > 0 {y += 2*scale}
-                let row = previousRows.first(where:{$0.task.key == task.key && $0.task.start == task.start && $0.task.turnID == task.turnID}) ?? BubbleTaskRow(task:task,scale:scale)
-                row.onMetadataResize = { [weak self] in self?.metadataLayoutDirty = true }
-                row.update(task)
-                row.frame = NSRect(x:0,y:y,width:bounds.width,height:row.rowHeight)
-                if row.superview == nil {addSubview(row)}
-                rows.append(row); row.refresh(frame:tick % 10); y += row.frame.height
-            }
+        let previous = rows
+        let active = incoming.tasks.filter(\.active)
+        let recent = Array(incoming.tasks.filter { !$0.active }.prefix(limit))
+        rows = (active + recent).map { task in
+            let row = previous.first { $0.task.key == task.key && $0.task.start == task.start && $0.task.turnID == task.turnID }
+                ?? BubbleTaskRow(task: task, scale: scale)
+            row.onMetadataResize = { [weak self] in self?.metadataLayoutDirty = true }
+            row.update(task)
+            row.refresh(frame: tick % 10)
+            return row
         }
-        for row in previousRows where !rows.contains(where:{$0 === row}) {row.stopMotion(); row.removeFromSuperview()}
-        if frame.height != y {frame.size.height = y; onResize?(y)}
+        for removed in previous where !rows.contains(where: { $0 === removed }) { removed.stopMotion() }
+        let content = VStack(alignment: .leading, spacing: 6 * scale) {
+            section(L10n.text(.tasks,"overview.rebuild.text"), Array(rows.prefix(active.count)), empty: incoming.status ?? L10n.text(.tasks,"overview.empty"))
+            section(L10n.text(.tasks,"overview.rebuild.text.2"), Array(rows.dropFirst(active.count)), empty: incoming.status ?? L10n.text(.tasks,"overview.empty.2"))
+        }.frame(width: bounds.width, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        host.rootView = AnyView(content)
+        let height = max(1,ceil(host.fittingSize.height))
+        host.frame = NSRect(x: 0, y: 0, width: bounds.width, height: height)
+        if frame.height != height { frame.size.height = height; onResize?(height) }
+    }
+    private func section(_ title: String, _ items: [BubbleTaskRow], empty: String) -> some View {
+        let width = bounds.width
+        return VStack(alignment: .leading, spacing: 2 * scale) {
+            Text(title).font(.system(size: 12 * scale, weight: .medium))
+            if items.isEmpty { Text(empty).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
+            ForEach(items, id: \.task.key) { row in row.presentation(width: width) }
+        }
     }
     deinit {stop()}
 }
 
-private final class BubbleTaskRow:NSButton,LinkCursorControl {
-    override var isFlipped:Bool {false}
+private final class BubbleTaskRow {
+    let marker = NSView()
+    var isOnscreen: Bool { marker.window?.isVisible == true && !marker.visibleRect.isEmpty }
     private(set) var task:BubbleTaskSummary
     let scale:CGFloat
     private let spinner = NSTextField(labelWithString:"⠋"), name = NSTextField(labelWithString:""), elapsed = NSTextField(labelWithString:"00:00")
@@ -118,10 +123,7 @@ private final class BubbleTaskRow:NSButton,LinkCursorControl {
     private var metadataHeight:CGFloat {
         PetPreferences.shared.bool("taskInfoBarEnabled") && (hasGit || !task.fileEdits.isEmpty) ? metadataLineHeight : 0
     }
-    var rowHeight:CGFloat {titleHeight+activityHeight+metadataHeight}
     var hasPresentedDetails:Bool {metadata?.hasPresentedDetails == true}
-    private var hoverArea:NSTrackingArea?
-    private var hovered = false
     private var titleEffectStart = ProcessInfo.processInfo.systemUptime
     private var renderedSweep = Int.min
     private var renderedFrame = -1
@@ -129,8 +131,6 @@ private final class BubbleTaskRow:NSButton,LinkCursorControl {
     private var needsRowLayout = true
     init(task:BubbleTaskSummary,scale:CGFloat) {
         self.task = task; self.scale = scale
-        super.init(frame:.zero)
-        title = ""; isBordered = false; bezelStyle = .inline; target = self; action = #selector(openThread)
         name.stringValue = task.title.split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
         name.font = .systemFont(ofSize:12*scale); name.lineBreakMode = .byTruncatingTail; name.maximumNumberOfLines = 1
         spinner.font = .monospacedSystemFont(ofSize:12*scale,weight:.medium)
@@ -138,7 +138,6 @@ private final class BubbleTaskRow:NSButton,LinkCursorControl {
         watch.image = NSImage(systemSymbolName:"stopwatch",accessibilityDescription:L10n.text(.tasks,"overview.accessibilityDescription"))
         activity.stringValue = task.activityLine ?? ""; activity.font = .systemFont(ofSize:11*scale); activity.textColor = StatusTextColor.secondary
         activity.isHidden = task.activityLine == nil
-        for view in [spinner,name,elapsed,watch,stateIcon,jump,activityIcon,activity] as [NSView] {addSubview(view)}
         jump.image = NSImage(systemSymbolName:"arrow.up.right",accessibilityDescription:L10n.text(.tasks,"overview.accessibilityDescription.2"))
         jump.contentTintColor = .tertiaryLabelColor
         update(task)
@@ -155,12 +154,12 @@ private final class BubbleTaskRow:NSButton,LinkCursorControl {
         activityIcon.update(task.activity,pointSize:15*scale)
         let symbol = task.connectionFailed ? "wifi.slash" : task.status == "completed" ? "checkmark.circle.fill" : task.status == "failed" ? "exclamationmark.triangle.fill" : "xmark.circle.fill"
         stateIcon.image = NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
-        setHoverHelp([name.stringValue,task.activity?.text].compactMap {$0}.joined(separator:"\n")) { [weak self] in
+        marker.setHoverHelp([name.stringValue,task.activity?.text].compactMap {$0}.joined(separator:"\n")) { [weak self] in
             guard let self else {return false}
             return self.name.hasTruncatedText || self.activity.textOverflows
         }
         let state = task.active ? L10n.text(.tasks,"overview.state") : task.status == "completed" ? L10n.text(.tasks,"overview.state.2") : task.status == "failed" ? L10n.text(.tasks,"overview.state.3") : ["cancelled","canceled"].contains(task.status) ? L10n.text(.tasks,"overview.state.4") : L10n.text(.tasks,"overview.state.5")
-        setAccessibilityLabel(name.stringValue+"，"+(task.activityLine ?? state)+L10n.text(.tasks,"overview.update.text"))
+        marker.setAccessibilityLabel(name.stringValue+"，"+(task.activityLine ?? state)+L10n.text(.tasks,"overview.update.text"))
         renderedSweep = Int.min; renderedFrame = -1; needsRowLayout = true
     }
     func recordActivity(in monitor:TerminalMonitor) {
@@ -181,21 +180,45 @@ private final class BubbleTaskRow:NSButton,LinkCursorControl {
                 self.hasGit = present
                 if previous != self.metadataHeight {self.needsRowLayout = true; self.onMetadataResize()}
             }
-            metadata = bar; addSubview(bar)
-            layoutMetadata(); updateWorkspace()
+            metadata = bar; updateWorkspace(); onMetadataResize()
         } else {
-            metadata?.deactivate(); metadata?.removeFromSuperview(); metadata = nil
+            metadata?.deactivate(); metadata = nil; onMetadataResize()
         }
     }
     private func updateWorkspace() {
         metadata?.update(directory:task.directory,context:task.key,turn:task.turnID,edits:task.fileEdits,executing:task.active,visible:true)
     }
-    private func layoutMetadata() {
-        guard let metadata else {return}
-        let inset = 22*scale, width = max(0,bounds.width-inset)
-        metadata.isHidden = metadataHeight == 0
-        metadata.fitOverview(to:width)
-        metadata.frame = NSRect(x:inset,y:0,width:width,height:metadataLineHeight)
+    func presentation(width: CGFloat) -> some View {
+        let inset = 22 * scale
+        metadata?.fitOverview(to: max(1,width-inset))
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { [weak self] in CodexConnection.openConversation(self?.task.threadID) } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 4 * scale) {
+                        Group {
+                            if task.active && task.activity?.kind != .attention { NativeControl(view: spinner) }
+                            else if !task.active { NativeControl(view: stateIcon) }
+                            else { Color.clear }
+                        }.frame(width: 18 * scale)
+                        FlexibleNativeControl(view: name).frame(maxWidth: .infinity)
+                        if task.active || task.end != nil {
+                            NativeControl(view: watch).frame(width: 13 * scale, height: 13 * scale)
+                            NativeControl(view: elapsed).fixedSize()
+                        }
+                        NativeControl(view: jump).frame(width: 11 * scale, height: 11 * scale)
+                    }.frame(height: titleHeight)
+                    if task.activityLine != nil {
+                        HStack(spacing: 6 * scale) {
+                            NativeControl(view: activityIcon).frame(width: activityIcon.layoutSize.width, height: activityIcon.layoutSize.height)
+                            FlexibleNativeControl(view: activity)
+                        }.frame(height: activityHeight).padding(.leading, inset)
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(marker.accessibilityLabel() ?? name.stringValue)
+            if let metadata, metadataHeight > 0 {
+                FlexibleNativeControl(view: metadata).frame(height: metadataHeight).padding(.leading, inset)
+            }
+        }.background(FlexibleNativeControl(view: marker).allowsHitTesting(false))
     }
     func stopMotion() {setMetadataVisible(false); activity.stop(); TaskActivityAppearance.stop(activityIcon); restoreTitle(); renderedSweep = Int.min; renderedFrame = -1}
     private func restoreTitle() {
@@ -203,47 +226,13 @@ private final class BubbleTaskRow:NSButton,LinkCursorControl {
         renderedSweep = -2
         name.attributedStringValue = NSAttributedString(string:name.stringValue,attributes:[.font:name.font!,.foregroundColor:NSColor.labelColor])
     }
-    required init?(coder:NSCoder) {fatalError("init(coder:) has not been implemented")}
-    override func hitTest(_ point:NSPoint) -> NSView? {
-        guard let hit = super.hitTest(point) else {return nil}
-        var view:NSView? = hit
-        while let child = view,child !== self {
-            if child is NSButton {return child}
-            view = child.superview
-        }
-        return self
-    }
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverArea {removeTrackingArea(hoverArea)}
-        let area = NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self,userInfo:nil)
-        addTrackingArea(area); hoverArea = area
-    }
-    override func mouseEntered(with event:NSEvent) {hovered = true; needsDisplay = true; jump.contentTintColor = AppAccent.foregroundColor}
-    override func mouseExited(with event:NSEvent) {hovered = false; needsDisplay = true; jump.contentTintColor = .tertiaryLabelColor}
-    override func resetCursorRects() {super.resetCursorRects(); addCursorRect(bounds,cursor:.pointingHand)}
-    override func draw(_ dirtyRect:NSRect) {
-        if hovered || isHighlighted {
-            AppAccent.color.withAlphaComponent(isHighlighted ? 0.18 : 0.09).setFill()
-            NSBezierPath(roundedRect:bounds,xRadius:5*scale,yRadius:5*scale).fill()
-        }
-        super.draw(dirtyRect)
-    }
-    override var frame:NSRect {
-        didSet {if oldValue.size != frame.size {needsRowLayout = true}}
-    }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        renderedSweep = Int.min; renderedFrame = -1
-    }
-    @objc private func openThread() {CodexConnection.openConversation(task.threadID)}
     func refresh(frame index:Int) {
-        if task.active && ProgressTextEffects.enabled && window?.isVisible == true && !isHiddenOrHasHiddenAncestor {
+        if task.active && ProgressTextEffects.enabled && marker.window?.isVisible == true && !marker.visibleRect.isEmpty {
             let elapsedSweep = ProcessInfo.processInfo.systemUptime-titleEffectStart
             let sweep = ProgressTextEffects.sweepTick(elapsed:elapsedSweep)
             if sweep != renderedSweep {
                 renderedSweep = sweep
-                name.attributedStringValue = ProgressTextEffects.title(name.stringValue,font:name.font!,appearance:effectiveAppearance,elapsed:elapsedSweep)
+                name.attributedStringValue = ProgressTextEffects.title(name.stringValue,font:name.font!,appearance:marker.effectiveAppearance,elapsed:elapsedSweep)
             }
         } else {restoreTitle()}
         let waiting = task.activity?.kind == .attention
@@ -264,29 +253,7 @@ private final class BubbleTaskRow:NSButton,LinkCursorControl {
         needsRowLayout = false
         let textColor = task.active ? NSColor.labelColor : task.connectionFailed ? StatusTextColor.red : task.status == "completed" ? StatusTextColor.green : task.status == "failed" ? StatusTextColor.yellow : StatusTextColor.red
         elapsed.textColor = textColor; watch.contentTintColor = textColor; stateIcon.contentTintColor = textColor
-        let width = hasTime ? elapsed.fittingSize.width : 0, h = titleHeight, trailing = bounds.width-22*scale
-        let headingY = bounds.height-h, metadataHeight = self.metadataHeight
-        let iconSize = activityIcon.layoutSize, progressX = 22*scale
-        layoutMetadata()
-        activityIcon.frame.origin.x = progressX
-        activity.frame = NSRect(x:progressX+iconSize.width+6*scale,y:metadataHeight,width:max(0,bounds.width-progressX-iconSize.width-10*scale),height:activityHeight)
-        InlineStatusLayout.align(activityIcon,toLineIn:activity,font:activity.font!,side:iconSize.height,width:iconSize.width)
-        TaskActivityAppearance.apply(task.activity,icon:activityIcon,text:activity,visible:window?.isVisible == true && !isHiddenOrHasHiddenAncestor)
-        activity.start()
-        jump.frame = NSRect(x:bounds.width-15*scale,y:headingY+(h-11*scale)/2,width:11*scale,height:11*scale)
-        let watchX = trailing-width-16*scale
-        spinner.frame = NSRect(x:0,y:headingY+(h-20*scale)/2,width:18*scale,height:20*scale)
-        stateIcon.frame = NSRect(x:1*scale,y:headingY+(h-14*scale)/2,width:14*scale,height:14*scale)
-        let nameHeight = name.fittingSize.height
-        name.frame = NSRect(x:22*scale,y:headingY+(h-nameHeight)/2,width:max(0,(hasTime ? watchX-8*scale : trailing)-22*scale),height:nameHeight)
-        let baseline = InlineStatusLayout.baseline(of:name)
-        InlineStatusLayout.alignBraille(spinner,to:baseline)
-        InlineStatusLayout.align(stateIcon,to:name,side:14*scale)
-        InlineStatusLayout.align(jump,to:name,side:11*scale)
-        elapsed.frame = NSRect(x:trailing-width,y:0,width:width,height:elapsed.fittingSize.height)
-        InlineStatusLayout.align(elapsed,to:baseline)
-        let side = 13*scale
-        watch.frame = NSRect(x:watchX,y:0,width:side,height:side)
-        InlineStatusLayout.align(watch,to:elapsed,side:side)
+        TaskActivityAppearance.apply(task.activity,icon:activityIcon,text:activity,visible:marker.window?.isVisible == true && !marker.visibleRect.isEmpty)
+        if task.activityLine != nil { activity.start() }
     }
 }

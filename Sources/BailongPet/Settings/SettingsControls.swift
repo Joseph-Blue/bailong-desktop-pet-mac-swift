@@ -1,23 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
-
-final class SettingsAction: NSObject {
-    let body: (NSControl) -> Void
-    init(_ body: @escaping (NSControl) -> Void) {self.body = body}
-    @objc func invoke(_ sender: NSControl) {body(sender)}
-}
-
-// 设置分组承载同类选项；不叠加阴影或玻璃效果。
-final class GlassOpacitySlider: NSSlider {
-    var tracking = false
-    var ended: () -> Void = {}
-    override func mouseDown(with event:NSEvent) {tracking = true; super.mouseDown(with:event); tracking = false; ended()}
-    override func scrollWheel(with event:NSEvent) {
-        guard isEnabled else {super.scrollWheel(with:event); return}
-        doubleValue = min(maxValue,max(minValue,doubleValue + Double(event.scrollingDeltaY)*0.01))
-        sendAction(action,to:target); ended()
-    }
-}
 
 // 仅“称呼与个性”页使用；高亮是显示属性，偏好和剪贴板始终保留纯文本。
 enum SettingsTemplateTokens {
@@ -53,32 +34,6 @@ enum SettingsTemplateTokens {
         }
     }
 }
-// 标题旁的变量提示整体绘制背景，避免中文与花括号的字形分段留下白缝。
-final class SettingsTokenBadge:NSView {
-    private let color:NSColor
-    init(token:String,color:NSColor) {
-        self.color = color
-        super.init(frame:.zero)
-        let text = NSTextField(labelWithString:token)
-        text.font = .systemFont(ofSize:11); text.textColor = color
-        text.setContentCompressionResistancePriority(.required,for:.horizontal)
-        addSubview(text); text.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            text.leadingAnchor.constraint(equalTo:leadingAnchor,constant:5),
-            text.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-5),
-            text.topAnchor.constraint(equalTo:topAnchor,constant:3),
-            text.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-3)
-        ])
-        setAccessibilityElement(true); setAccessibilityRole(.staticText); setAccessibilityLabel(token)
-    }
-    required init?(coder:NSCoder) {fatalError()}
-    override func draw(_ dirtyRect:NSRect) {
-        color.withAlphaComponent(0.13).setFill()
-        NSBezierPath(roundedRect:bounds,xRadius:4,yRadius:4).fill()
-    }
-    override func viewDidChangeEffectiveAppearance() {super.viewDidChangeEffectiveAppearance(); needsDisplay = true}
-}
-
 final class SettingsTemplateField: NSTextField {
     override class var cellClass:AnyClass? {
         get {SettingsTokenFieldCell.self}
@@ -174,46 +129,4 @@ final class SettingsTemplateEditor: AppTextView, TemplateContextMenu {
         }
     }
     override func viewDidChangeEffectiveAppearance() {super.viewDidChangeEffectiveAppearance(); needsDisplay = true}
-}
-
-// 数值、单位与轨道同轴；范围标签独占轨道下方，不挤动设置标题。
-final class SettingsSliderControl:NSView {
-    let slider:NSSlider
-    init(number:NSTextField,unit:NSTextField?,slider:NSSlider,limits:(String,String)?,ticks:Int) {
-        self.slider = slider
-        super.init(frame:.zero)
-        slider.numberOfTickMarks = limits == nil ? 0 : ticks
-        slider.tickMarkPosition = .below; slider.allowsTickMarkValuesOnly = false
-        let track = NSStackView(views:[slider]); track.orientation = .vertical; track.distribution = .fill; track.alignment = .leading; track.spacing = 0
-        if let limits {
-            let minimum = NSTextField(labelWithString:limits.0), maximum = NSTextField(labelWithString:limits.1)
-            let labels = NSView()
-            for field in [minimum,maximum] {
-                field.font = .systemFont(ofSize:10); field.textColor = .secondaryLabelColor
-                field.translatesAutoresizingMaskIntoConstraints = false; labels.addSubview(field)
-            }
-            NSLayoutConstraint.activate([
-                labels.widthAnchor.constraint(equalToConstant:180), labels.heightAnchor.constraint(equalToConstant:14),
-                minimum.leadingAnchor.constraint(equalTo:labels.leadingAnchor), minimum.centerYAnchor.constraint(equalTo:labels.centerYAnchor),
-                maximum.trailingAnchor.constraint(equalTo:labels.trailingAnchor), maximum.centerYAnchor.constraint(equalTo:labels.centerYAnchor)
-            ])
-            track.addArrangedSubview(labels)
-        }
-        for view in [number,unit,track].compactMap({$0}) {view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view)}
-        if let unit {
-            unit.leadingAnchor.constraint(equalTo:number.trailingAnchor,constant:8).isActive = true
-            unit.centerYAnchor.constraint(equalTo:slider.centerYAnchor).isActive = true
-        }
-        // 下方范围文字占用的高度也预留在上方，让主轨道位于整组的中线。
-        let legendHeight:CGFloat = limits == nil ? 0 : 14
-        let height = heightAnchor.constraint(equalTo:track.heightAnchor,constant:legendHeight); height.priority = .defaultLow
-        NSLayoutConstraint.activate([
-            track.widthAnchor.constraint(equalToConstant:180),number.leadingAnchor.constraint(equalTo:leadingAnchor),
-            track.leadingAnchor.constraint(equalTo:(unit ?? number).trailingAnchor,constant:8), track.trailingAnchor.constraint(equalTo:trailingAnchor),
-            track.topAnchor.constraint(equalTo:topAnchor,constant:legendHeight), track.bottomAnchor.constraint(lessThanOrEqualTo:bottomAnchor),
-            number.centerYAnchor.constraint(equalTo:slider.centerYAnchor),
-            heightAnchor.constraint(greaterThanOrEqualTo:number.heightAnchor), height
-        ])
-    }
-    required init?(coder:NSCoder) {fatalError()}
 }

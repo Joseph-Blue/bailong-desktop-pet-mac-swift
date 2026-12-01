@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 final class ComposerPanel:ContentCursorPanel {
     override var canBecomeKey:Bool {true}
@@ -11,40 +11,25 @@ final class ChatComposer: NSObject {
     lazy var composerMotion = BubbleMotion(window:composer)
     var composerVisible:Bool {composerMotion.presented}
     let composerEditor = MessageEditor()
-    let status = label(PetPreferences.shared.fixedText(L10n.text(.dialogue,"dialogue.askWhatToHelp")))
-    private(set) var composerModel:ModelSelector!
-    private(set) var composerButton:ActionButton!
-    private let recovery = NSStackView()
-    private var recoveryActions = [ActionButton]()
+    fileprivate let display = ComposerDisplay()
+    private(set) var composerModel: ModelSelector!
     private let composerClose = BubbleCloseButton()
-    private let header = NSStackView()
-    private let preferences:PetPreferences
-    private var closeButtonOnRight = false
-    private var closeButtonScreenMidX:CGFloat?
-    private(set) var composerFooterButtons = [ActionButton]()
-    private var composerButtonHeight:NSLayoutConstraint?
-    private var localDismissMonitor:Any?, globalDismissMonitor:Any?
+    private let preferences: PetPreferences
+    private var closeButtonScreenMidX: CGFloat?
+    private var localDismissMonitor: Any?, globalDismissMonitor: Any?
     var presentingFolderPicker = false
-    var isPetInteraction:(NSEvent) -> Bool = {_ in false}
-    private var composerInput:MessageInputBox!
+    var isPetInteraction:(NSEvent) -> Bool = { _ in false }
+    private var composerInput: MessageInputBox!
     let composerInheritedSettings = ChatReadOnlyModelField()
-    private var composerModelRow:NSStackView!
-    private var composerNew:ActionButton!
-    private var folderAction = NSMenuItem()
+    private var composerNew: ActionButton!
+    private let folderAction = NSMenuItem()
     private var showingNewMenu = false
-    private var contentStack:NSStackView!
-    private var inputHeight:NSLayoutConstraint!
-    private var modes:ChatModeControl!
-    private let recentReply = ChatReplyPreview()
-    private let inputStatus = ComposerStatusView()
-    private let steeringHint = ChatViewLayout.steeringHint()
-    private let inlineStatus = NSTextField(labelWithString:"")
-    private var statusText = "", allowsInlineStatus = false, externalModel = false
-    private var openCodex:ActionButton!, retrySettings:ActionButton!
     private let conversationPicker = ConversationPicker()
     private let workspace = WorkspaceStatusView()
-    private var latestState:ChatInputState?
-    private var stopButton:ActionButton!, checkButton:ActionButton!
+    private var host: NSHostingView<ComposerView>!
+    private var previewID: String?
+    private var restoreFailure: (() -> Void)?
+    private var sizing = false
     var onOpenWorkspace:(URL) -> Void = {_ in}
     var onMode:(ConversationKind) -> Void = {_ in}, onSelect:(String) -> Void = {_ in}
     var onStop:() -> Void = {}, onCheck:() -> Void = {}
@@ -65,79 +50,31 @@ final class ChatComposer: NSObject {
         composer.contentView = c
         composerEditor.usesCompactContextMenu = true
         composerInput = ChatViewLayout.inputBox(composerEditor)
-        recovery.orientation = .vertical; recovery.alignment = .leading; recovery.spacing = 8; recovery.isHidden = true
-        status.font = .systemFont(ofSize:14); status.textColor = .labelColor
-        status.maximumNumberOfLines = 2; status.lineBreakMode = .byTruncatingTail
         composerClose.onClose = { [weak self] in self?.hideComposer() }
-        composerClose.widthAnchor.constraint(equalToConstant:24).isActive = true
-        composerClose.heightAnchor.constraint(equalToConstant:24).isActive = true
-        for view in [composerClose,status,NSView()] {header.addArrangedSubview(view)}
-        header.orientation = .horizontal; header.spacing = 8; header.alignment = .centerY
-        composerButton = ActionButton(L10n.text(.conversation,"chatViewLayout.configureSendButton.text")) { [weak self] in guard let self else{return}; self.onSubmit() }
-        ChatViewLayout.configureSendButton(composerButton)
-        composerButton.emphasize()
-        // 快捷键由聚焦的 MessageEditor 处理，避免输入法选词误触默认按钮。
-        composerButton.keyEquivalent = ""
-        let historyLink = ActionButton(L10n.text(.conversation,"composer.historyLink")) { [weak self] in self?.onHistory() }
-        composerNew = ActionButton(L10n.text(.conversation,"chatWindow.toolbar.label.2")) { [weak self] in self?.showNewMenu() }
-        composerNew.image = NSImage(systemSymbolName:"chevron.down",accessibilityDescription:nil); composerNew.imagePosition = .imageTrailing
-        stopButton = ActionButton(L10n.text(.conversation,"chatWindow.button.2")) { [weak self] in self?.onStop() }
-        checkButton = ActionButton(L10n.text(.conversation,"chatWindow.button.3")) { [weak self] in self?.onCheck() }
-        openCodex = ActionButton(ChatInputState.jumpToCodexTitle) { [weak self] in self?.onOpenCodex() }
-        openCodex.image = AppIcons.openAI; openCodex.imagePosition = .imageLeading
-        composerFooterButtons = [historyLink,openCodex,composerNew,stopButton,checkButton,composerButton]
-        for button in composerFooterButtons {
-            button.configureFlexible(font:.systemFont(ofSize:13))
-        }
-        composerButtonHeight = composerButton.heightAnchor.constraint(equalToConstant:28); composerButtonHeight?.isActive = true
-        let footer = NSStackView(views:[historyLink,openCodex,composerNew,stopButton,checkButton,NSView(),composerButton]); footer.distribution = .fill; footer.spacing = 8; footer.alignment = .centerY
-        // 跨控件约束必须在共同父视图建立后启用，否则 AppKit 会中断整个会话初始化。
-        for button in composerFooterButtons where button !== composerButton {
-            button.heightAnchor.constraint(equalTo:composerButton.heightAnchor).isActive = true
-        }
         composerModel = ModelSelector(models)
-        let modelRow = ChatMetadataRow(L10n.text(.conversation,"composer.modelRow"),content:composerModel)
-        composerModelRow = modelRow
-        modes = ChatModeControl(labels:ConversationKind.allCases.map(\.title))
-        modes.onSelect = { [weak self] index in
-            guard let self,let mode = ConversationKind(rawValue:index) else {return}
-            self.onMode(mode); self.composer.makeFirstResponder(self.composerEditor)
-        }
-        conversationPicker.onSelect = { [weak self] key in self?.onSelect(key) }
-        workspace.onOpen = { [weak self] url in self?.onOpenWorkspace(url) }
-        workspace.setContentHuggingPriority(.defaultLow,for:.horizontal)
-        retrySettings = ActionButton(L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle")) { [weak self] in self?.onRetrySettings() }
-        let connectionRow = ChatMetadataRow(L10n.text(.conversation,"composer.modelRow"),content:composerInheritedSettings,accessory:retrySettings)
-        composerInheritedSettings.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let modelFields = NSStackView(views:[modelRow,connectionRow]); modelFields.orientation = .vertical; modelFields.alignment = .leading; modelFields.spacing = 0
-        for row in [modelRow,connectionRow] {row.widthAnchor.constraint(equalTo:modelFields.widthAnchor).isActive = true}
-        inlineStatus.font = .systemFont(ofSize:11); inlineStatus.textColor = .secondaryLabelColor
-        inlineStatus.isSelectable = true; inlineStatus.isHidden = true
-        inlineStatus.maximumNumberOfLines = 1; inlineStatus.usesSingleLineMode = true
-        inlineStatus.setContentCompressionResistancePriority(.required,for:.horizontal)
-        inlineStatus.setContentHuggingPriority(.required,for:.horizontal)
-        let modelStrip = NSStackView(views:[modelFields,inlineStatus])
-        modelStrip.alignment = .centerY; modelStrip.spacing = 12
-        workspace.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let workspaceRow = workspace
-        let targetCaption = NSTextField(labelWithString:L10n.text(.conversation,"chatWindow.column"))
-        targetCaption.font = .systemFont(ofSize:12); targetCaption.textColor = .secondaryLabelColor
-        targetCaption.setContentCompressionResistancePriority(.required,for:.horizontal)
-        modes.setContentCompressionResistancePriority(.required,for:.horizontal)
-        conversationPicker.setContentHuggingPriority(.required,for:.horizontal)
-        conversationPicker.widthAnchor.constraint(greaterThanOrEqualToConstant:100).isActive = true
-        conversationPicker.widthAnchor.constraint(lessThanOrEqualToConstant:240).isActive = true
-        let modeRow = NSStackView(views:[modes!,NSView(),targetCaption,conversationPicker])
-        modeRow.alignment = .centerY; modeRow.distribution = .fill; modeRow.spacing = 8
-        let body = NSStackView(views:[workspaceRow,recentReply,composerInput,recovery,modelStrip,inputStatus,steeringHint,footer])
-        body.orientation = .vertical; body.alignment = .leading; body.spacing = 8
-        let stack = NSStackView(views:[header,modeRow,body]); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 12
-        contentStack = stack
-        c.body.addSubview(stack); stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:c.body.leadingAnchor,constant:16),stack.trailingAnchor.constraint(equalTo:c.body.trailingAnchor,constant:-16),stack.topAnchor.constraint(equalTo:c.body.topAnchor,constant:16)])
-        [header,modeRow,body].forEach {$0.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true}
-        [composerInput!,recovery,workspaceRow,recentReply,modelStrip,inputStatus,steeringHint,footer].forEach {$0.widthAnchor.constraint(equalTo:body.widthAnchor).isActive = true}
-        inputHeight = composerInput.heightAnchor.constraint(equalToConstant:140); inputHeight.isActive = true
+        composerNew = ActionButton(L10n.text(.conversation,"chatWindow.toolbar.label.2")) { [weak self] in self?.showNewMenu() }
+        composerNew.image = NSImage(systemSymbolName:"chevron.down",accessibilityDescription:nil)
+        composerNew.imagePosition = .imageTrailing
+        conversationPicker.onSelect = { [weak self] in self?.onSelect($0) }
+        workspace.onStatusChange = { [weak self] in self?.updateLayout() }
+        workspace.onOpen = { [weak self] in self?.onOpenWorkspace($0) }
+        host = NSHostingView(rootView:ComposerView(display:display,editor:composerInput,model:composerModel,inherited:composerInheritedSettings,
+            conversationPicker:conversationPicker,workspace:workspace,closeControl:composerClose,newMenu:composerNew,
+            chooseMode:{ [weak self] kind in
+                guard let self else {return}
+                self.onMode(kind)
+                self.composer.makeFirstResponder(self.composerEditor)
+            }, restore:{ [weak self] in
+                guard let self else {return}
+                let restore = self.restoreFailure
+                self.clearFailure()
+                restore?()
+            },retry:{ [weak self] in self?.onRetrySettings() },history:{ [weak self] in self?.onHistory() },
+            codex:{ [weak self] in self?.onOpenCodex() },stop:{ [weak self] in self?.onStop() },
+            check:{ [weak self] in self?.onCheck() },send:{ [weak self] in self?.onSubmit() }))
+        host.frame = c.body.bounds
+        host.autoresizingMask = [.width,.height]
+        c.body.addSubview(host)
         composerEditor.onTextChange = { [weak self] in self?.updateLayout() }
         composerModel.onSummaryChange = { [weak self] in self?.updateLayout() }
         composerEditor.send = { [weak self] in guard let self else{return}; self.onSubmit() }
@@ -156,11 +93,8 @@ final class ChatComposer: NSObject {
     }
     private func refreshCloseButtonPosition() {
         let onRight = preferences.bubbleCloseButtonPosition.isOnRight(
-            windowMidX:composerMotion.frame.midX,screenMidX:closeButtonScreenMidX,wasOnRight:closeButtonOnRight)
-        guard onRight != closeButtonOnRight else {return}
-        closeButtonOnRight = onRight
-        header.removeArrangedSubview(composerClose)
-        header.insertArrangedSubview(composerClose,at:onRight ? header.arrangedSubviews.count : 0)
+            windowMidX:composerMotion.frame.midX,screenMidX:closeButtonScreenMidX,wasOnRight:display.closeOnRight)
+        if display.closeOnRight != onRight { display.closeOnRight = onRight }
     }
     func prepareLayout() {
         updateLayout(force:true)
@@ -168,7 +102,7 @@ final class ChatComposer: NSObject {
     func showComposer() {
         updateLayout(force:true)
         composerMotion.show(key:true)
-        if let state = latestState {workspace.update(conversation:state.conversation,executing:state.executing,visible:true)}
+        workspace.update(conversation:display.state.conversation,executing:display.state.executing,visible:true)
         composer.makeFirstResponder(composerEditor)
         stopDismissMonitoring()
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown,.rightMouseDown,.otherMouseDown]
@@ -197,37 +131,20 @@ final class ChatComposer: NSObject {
         localDismissMonitor = nil; globalDismissMonitor = nil
     }
     deinit {stopDismissMonitoring()}
-    private func releaseRecoveryContent() {
-        for button in recoveryActions {button.callback = {}}
-        recoveryActions.removeAll()
-        recovery.arrangedSubviews.forEach {recovery.removeArrangedSubview($0); $0.removeFromSuperview()}
-    }
     func clearFailure() {
-        releaseRecoveryContent()
-        recovery.isHidden = true; composerInput.isHidden = false; composerButton.isHidden = false; updateLayout()
-    }
-    func showFailure(_ failure: AppFailure,busy:Bool, restore: @escaping () -> Void) {
-        releaseRecoveryContent()
-        let title = label(failure.title,bold:true), message = label(failure.message)
-        let restoreButton = ActionButton(L10n.text(.conversation,"composer.restoreButton")) { [weak self] in self?.clearFailure(); restore() }; restoreButton.emphasize()
-        let details = ActionButton(L10n.text(.conversation,"composer.showFailure.button")) {failure.showDetails()}
-        recoveryActions = [restoreButton,details]
-        let recoveryFont = NSFont.systemFont(ofSize:PetPreferences.shared.number("messageFontSize"))
-        for button in [details,restoreButton] {
-            button.configureFlexible(font:recoveryFont)
-            button.heightAnchor.constraint(equalToConstant:button.intrinsicContentSize.height).isActive = true
-        }
-        let actions = NSStackView(views:[details,restoreButton]); actions.spacing = 8; actions.distribution = .fillEqually
-        for v in [title,message,actions] {recovery.addArrangedSubview(v); v.widthAnchor.constraint(equalTo:recovery.widthAnchor).isActive = true}
-        if failure.openDesktop {
-            let open = ActionButton(L10n.text(.conversation,"composer.open")) {CodexConnection.openDesktop()}; open.emphasize()
-            recoveryActions.append(open)
-            open.configureFlexible(font:recoveryFont); open.heightAnchor.constraint(equalToConstant:open.intrinsicContentSize.height).isActive = true
-            recovery.insertArrangedSubview(open,at:2)
-            open.widthAnchor.constraint(equalTo:recovery.widthAnchor).isActive = true
-        }
-        composerInput.isHidden = true; recovery.isHidden = false; composerButton.isHidden = !busy
+        restoreFailure = nil
+        display.failure = nil
         updateLayout()
+    }
+    func showFailure(_ failure:AppFailure,busy:Bool, restore:@escaping () -> Void) {
+        restoreFailure = restore
+        display.failure = failure
+        updateLayout()
+    }
+    func setStatus(_ text:String) { display.heading = text }
+    func setSend(enabled:Bool,help:String) {
+        if display.canSend != enabled { display.canSend = enabled }
+        if display.shortcut != help { display.shortcut = help }
     }
 
     private func showNewMenu() {
@@ -246,75 +163,61 @@ final class ChatComposer: NSObject {
     @objc private func newElsewhere() {onFolder()}
 
     func updateLayout(force:Bool = false) {
-        guard composerVisible || force,let content = composer.contentView else {return}
+        guard (composerVisible || force),!sizing else {return}
+        sizing = true
+        defer { sizing = false }
         let previousSize = composerMotion.frame.size
-        let buttons = composerFooterButtons.filter {!$0.isHidden}
-        let footerWidth = buttons.reduce(CGFloat(32+buttons.count*8)) {$0+$1.intrinsicContentSize.width}
-        let width = max(540,footerWidth,modes.intrinsicContentSize.width+196)
-        // 先确定正文宽度再测量换行；只有编辑区随草稿增长，元信息和操作区按内容排版。
-        if abs(content.bounds.width-width)>0.5 {composerMotion.resize(to:NSSize(width:width,height:composerMotion.frame.height))}
-        let model = externalModel ? composerInheritedSettings : composerModel!
-        let retryWidth = retrySettings.isHidden ? 0 : retrySettings.intrinsicContentSize.width+8
-        let sharedWidth = max(1,width-32-ChatMetadataRow.captionWidth-16-retryWidth-12)
-        let noteWidth = ceil((statusText as NSString).size(withAttributes:[.font:inlineStatus.font!]).width)+4
-        let statusRequested = allowsInlineStatus && !statusText.isEmpty && !statusText.contains(where:{$0.isNewline})
-        let arrangement = ModelSummaryLayout.arrange(available:sharedWidth,
-            statusWidth:statusRequested ? noteWidth : 0,desiredModelWidth:model.naturalLayoutWidth)
-        model.maximumLayoutWidth = arrangement.modelWidth
-        content.layoutSubtreeIfNeeded()
-        let available = max(0,width-32-ChatMetadataRow.captionWidth-16-model.layoutWidth-retryWidth-12)
-        let inline = statusRequested && arrangement.statusInline && noteWidth <= available
-        inlineStatus.stringValue = inline ? statusText : ""; inlineStatus.isHidden = !inline
-        inputStatus.update(inline ? "" : statusText)
-        inputStatus.measure(width:width-32)
-        content.layoutSubtreeIfNeeded()
-        inputHeight.constant = min(260,max(140,composerInput.contentHeight.rounded(.up)))
-        let height = contentStack.fittingSize.height.rounded(.up)+32
-        let size = NSSize(width:width,height:height)
-        composer.contentMinSize = NSSize(width:width,height:min(height,420))
-        if composerMotion.frame.size != size {composerMotion.resize(to:size)}
-        if size != previousSize {onLayoutSizeChange()}
+        let model: ModelSummaryButton = display.state.kind == .project ? composerInheritedSettings : composerModel
+        let availableScreen = (composer.screen ?? NSScreen.main)?.visibleFrame.width ?? 900
+        let width = min(availableScreen, max(540, min(model.naturalLayoutWidth, 640) + 112 + (display.state.showsModelRetry ? 100 : 0)))
+        if display.width != width { display.width = width }
+        let available = max(100,width-32-80-(display.state.showsModelRetry ? 100 : 0))
+        model.maximumLayoutWidth = min(model.naturalLayoutWidth,available)
+        if display.modelWidth != model.layoutWidth { display.modelWidth = model.layoutWidth }
+        let height = min(260,max(140,composerInput.contentHeight.rounded(.up)))
+        if display.inputHeight != height { display.inputHeight = height }
+        host.setFrameSize(NSSize(width:width,height:host.frame.height))
+        host.layoutSubtreeIfNeeded()
+        let size = NSSize(width:width,height:host.fittingSize.height.rounded(.up))
+        composer.contentMinSize = NSSize(width:width,height:min(size.height,420))
+        if previousSize != size { composerMotion.resize(to:size); onLayoutSizeChange() }
     }
 
+    private func updatePreview(_ turn:Turn?) {
+        let identity = turn?.bodyReference.id ?? ""
+        if identity == previewID {return}
+        previewID = identity
+        let body = turn?.bodyReference.value()
+        let markdown = body.map { $0.final.isEmpty ? $0.messages : $0.final } ?? ""
+        let plain = MarkdownText.render(markdown,font:.systemFont(ofSize:12)).string.split(whereSeparator:{ $0.isWhitespace }).joined(separator:" ")
+        display.preview = plain.isEmpty ? "" : L10n.text(.conversation,"composerControls.update.text.8") + String(plain.prefix(180)) + (plain.count > 180 ? "…" : "")
+        display.previewHelp = String(plain.prefix(200)) + (plain.count > 200 ? "..." : "")
+    }
     func refreshTurn(_ turn:Turn,in conversation:Conversation,editsChanged:Bool) {
-        recentReply.update(turn:turn)
+        let wasEmpty = display.preview.isEmpty
+        updatePreview(turn)
         if editsChanged {workspace.update(conversation:conversation,executing:true,visible:true)}
+        if wasEmpty != display.preview.isEmpty {updateLayout()}
     }
-
     func refresh(font:NSFont,state:ChatInputState,choices:@escaping () -> [Conversation]) {
-        latestState = state
+        display.state = state
+        display.heading = state.composerTitle
+        if display.fontSize != font.pointSize { display.fontSize = font.pointSize }
+        composerEditor.update(font:font,editable:state.canEdit)
+        composerModel.font = font
+        composerInheritedSettings.font = font
+        composerNew.configureFlexible(font:font)
         let external = state.kind == .project
-        composerEditor.update(font:font,editable:state.canEdit); status.font = font
-        composerModel.font = font; composerInheritedSettings.font = font
-        for button in composerFooterButtons + [retrySettings!] {button.configureFlexible(font:font)}
-        composerButtonHeight?.constant = composerFooterButtons.map {$0.intrinsicContentSize.height}.max() ?? 28
-        composerButton.isHidden = !recovery.isHidden; composerButton.emphasize()
-        composerButton.title = L10n.text(.conversation,"chatViewLayout.configureSendButton.text")
-        composerButton.isEnabled = state.canSend(models:composerModel.settings)
-        folderAction.isEnabled = state.canEdit && !external; composerNew.isEnabled = state.runningTitle == nil && !state.readOnly
-        composerNew.isHidden = external; openCodex.isHidden = false
-        composerModel.isEnabled = state.canEdit && !external; composerModelRow.isHidden = external
-        modes.select(state.kind.rawValue)
+        composerModel.isEnabled = state.canEdit && !external
+        composerNew.isEnabled = state.runningTitle == nil && !state.readOnly
+        folderAction.isEnabled = state.canEdit && !external
+        folderAction.title = L10n.text(.conversation,state.conversation?.threadID == nil && state.conversation?.turns.isEmpty == true ? "composer.refresh.heading.2" : "composer.refresh.heading.3")
         conversationPicker.title = state.conversation?.title ?? L10n.text(.conversation,"composer.refresh.heading")
-        conversationPicker.setHoverHelp(state.conversation?.title) { [weak conversationPicker] in
-            conversationPicker?.hasTruncatedTitle == true
-        }
+        conversationPicker.setHoverHelp(state.conversation?.title) { [weak conversationPicker] in conversationPicker?.hasTruncatedTitle == true }
         conversationPicker.conversations = choices
         workspace.update(conversation:state.conversation,executing:state.executing,visible:composerVisible)
-        folderAction.title = state.conversation?.threadID == nil && state.conversation?.turns.isEmpty == true ? L10n.text(.conversation,"composer.refresh.heading.2") : L10n.text(.conversation,"composer.refresh.heading.3")
         composerInheritedSettings.update(settings:state.modelSettings,conversation:state.conversation,notice:state.modelNote)
-        composerInheritedSettings.superview?.isHidden = !external || state.conversation == nil
-        retrySettings.isHidden = !state.showsModelRetry
-        retrySettings.isEnabled = !state.sending
-        openCodex.isEnabled = state.conversation?.threadID != nil
-        recentReply.update(turn:state.conversation?.turns.max(by:{$0.date < $1.date}))
-        steeringHint.isHidden = !state.showsSteeringHint
-        statusText = state.showsSteeringHint ? "" : state.note; externalModel = external
-        allowsInlineStatus = state.conversation != nil
-        stopButton.isHidden = !state.ownsRunningTask && !state.desktopPreparing
-        stopButton.isEnabled = !state.stopping
-        stopButton.title = state.desktopPreparing ? L10n.text(.conversation,"chatWindow.refresh.heading") : state.stopping ? L10n.text(.conversation,"chatWindow.refresh.heading.2") : L10n.text(.conversation,"chatWindow.button.2")
-        checkButton.isHidden = !state.unconfirmed
-        status.stringValue = state.composerTitle
+        setSend(enabled:state.canSend(models:composerModel.settings),help:preferences.sendShortcut.hint)
+        updatePreview(state.conversation?.turns.max(by:{ $0.date < $1.date }))
     }
 }

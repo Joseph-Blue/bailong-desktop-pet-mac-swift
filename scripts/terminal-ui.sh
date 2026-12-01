@@ -32,11 +32,11 @@ bailong_wait_key() {
     print
 }
 bailong_header() {
-    local architecture="$2" version_label="$(<VERSION)"
+    local architecture="$2" version_label="${4:-$(<VERSION)}"
     local separator="────────────────────────────────────────"
     if (( $# >= 3 )); then
         separator+="────────────────────────"
-        if [[ -n "$3" ]]; then version_label+=$'\t\t'"${3[1,8]}"; fi
+        if [[ -n "$3" ]]; then version_label+=$'\t\t'"$3"; fi
     fi
     case "$2" in
         arm64) architecture="Apple Silicon · arm64" ;;

@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 import Darwin
 import Metal
 
@@ -115,9 +115,67 @@ private enum DeviceIdentity {
         #endif
         let info = ProcessInfo.processInfo
         let gpu = MTLCreateSystemDefaultDevice()
-        let commit = Paths.localBuildCommit.map { " · \($0.prefix(8))" } ?? ""
+        let commit = Paths.localBuildSource.map { " · " + $0 } ?? ""
         return L10n.format(.diagnostics,"diagnostics.systemString.text",String(describing:Paths.version),String(describing:commit),String(describing:architecture),String(describing:info.processName),String(describing:info.processIdentifier),String(describing:systemString("machdep.cpu.brand_string") ?? L10n.text(.diagnostics,"diagnostics.systemString.text.2")),String(describing:systemString("hw.machine") ?? L10n.text(.diagnostics,"diagnostics.systemString.text.3")),String(describing:info.processorCount),String(describing:gpu?.name ?? L10n.text(.diagnostics,"diagnostics.systemString.text.4")),String(describing:gpu?.architecture.name ?? L10n.text(.diagnostics,"diagnostics.systemString.text.3")),String(describing:info.operatingSystemVersionString))
     }()
+}
+
+private final class DiagnosticsDisplay: ObservableObject {
+    @Published var values = Array(repeating: "—", count: 5)
+    @Published var pinned = false
+}
+
+private struct DiagnosticsView: View {
+    @ObservedObject var display: DiagnosticsDisplay
+    let setPinned: (Bool) -> Void
+    let close: () -> Void
+    let report: () -> String
+    let didCopy: (String) -> Void
+
+    private let keys = ["diagnostics.text", "diagnostics.text.2", "diagnostics.text.3",
+                        "diagnostics.text.4", "diagnostics.underflowTitle"]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Grid(alignment: .leading, verticalSpacing: 0) {
+                ForEach(keys.indices, id: \.self) { index in
+                    let title = L10n.text(.diagnostics, keys[index])
+                    GridRow {
+                        HStack(spacing: 5) {
+                            Text(title)
+                            if index == keys.count - 1 {
+                                HoverHelpIcon(label: title, message: L10n.text(.diagnostics, "diagnostics.titleWithHelp"))
+                                    .frame(width: 16, height: 16)
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                        Spacer()
+                        Text(display.values[index])
+                            .monospacedDigit()
+                            .fontWeight(.medium)
+                            .gridColumnAlignment(.trailing)
+                    }
+                    .frame(minHeight: 27)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.horizontal, 18)
+            Spacer(minLength: 12)
+            HStack {
+                Toggle(isOn: Binding(get: { display.pinned }, set: setPinned)) {
+                    Label(L10n.text(.diagnostics, "diagnostics.pinLabel"), systemImage: "pin.fill")
+                }
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                Spacer()
+                Button(L10n.text(.diagnostics, "diagnostics.closeButton"), action: close)
+                ReportCopyButton(title: L10n.text(.diagnostics, "diagnostics.copyButton"), value: report, didCopy: didCopy)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(.horizontal, 12)
+        }
+        .padding(.vertical, 12)
+    }
 }
 
 final class DiagnosticsPanel: NSObject, NSWindowDelegate {
@@ -133,13 +191,8 @@ final class DiagnosticsPanel: NSObject, NSWindowDelegate {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 376, height: 210),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
     private weak var pet: PetController?
-    private let pinSwitch = AccentSwitch()
+    private let display = DiagnosticsDisplay()
     private var closing = false
-    private let fpsValue = NSTextField(labelWithString: "—")
-    private let cpuValue = NSTextField(labelWithString: "—")
-    private let ramValue = NSTextField(labelWithString: "—")
-    private let gpuValue = NSTextField(labelWithString: "—")
-    private let underflowValue = NSTextField(labelWithString: "—")
     private var timer: Timer?
     private var frames = PlaybackStatistics(time: ProcessInfo.processInfo.systemUptime)
     private var previous = ProcessStatistics()
@@ -157,70 +210,21 @@ final class DiagnosticsPanel: NSObject, NSWindowDelegate {
         window.isExcludedFromWindowsMenu = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenNone]
         window.standardWindowButton(.zoomButton)?.isEnabled = false
-        let container = NSView()
-        window.contentView = container
-        let rows = [
-            (L10n.text(.diagnostics,"diagnostics.text"), fpsValue), (L10n.text(.diagnostics,"diagnostics.text.2"), cpuValue), (L10n.text(.diagnostics,"diagnostics.text.3"), ramValue),
-            (L10n.text(.diagnostics,"diagnostics.text.4"), gpuValue), (Self.underflowTitle, underflowValue)
-        ]
-        let grid = NSGridView(views: rows.map { name, value -> [NSView] in
-            let title = NSTextField(labelWithString: name)
-            title.textColor = .secondaryLabelColor
-            value.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-            value.alignment = .right
-            value.setAccessibilityLabel(name)
-            guard value === underflowValue else { return [title, value] }
-
-            let titleWithHelp = title.withHoverHelpIcon(L10n.text(.diagnostics,"diagnostics.titleWithHelp"))
-            return [titleWithHelp, value]
-        })
-        grid.column(at: 0).xPlacement = .leading
-        grid.column(at: 1).xPlacement = .fill
-        grid.column(at: 1).width = 124
-        grid.columnSpacing = 20
-        grid.rowSpacing = 0
-        for row in 0..<grid.numberOfRows { grid.row(at: row).height = 27 }
-        container.addSubview(grid)
-        grid.translatesAutoresizingMaskIntoConstraints = false
-
-        let closeButton = ActionButton(L10n.text(.diagnostics,"diagnostics.closeButton")) { [weak self] in self?.window.performClose(nil) }
-        let copyButton = ActionButton(L10n.text(.diagnostics,"diagnostics.copyButton")) {}
-        copyButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: L10n.text(.diagnostics,"diagnostics.accessibilityDescription"))
-        copyButton.imagePosition = .imageLeading; copyButton.emphasize()
-        CopyFeedback.attach(to:copyButton,didCopy:{ [weak window] text in
-            if let window {Self.showCopiedInformation(text,for:window)}
-        }) { [weak self] in self?.copyInformation() }
-        let actions = NSStackView(views: [closeButton, copyButton]); actions.orientation = .horizontal; actions.spacing = 8
-        container.addSubview(actions); actions.translatesAutoresizingMaskIntoConstraints = false
-        let pinIcon = NSImageView(image: NSImage(systemSymbolName: "pin.fill", accessibilityDescription: L10n.text(.diagnostics,"diagnostics.pinIcon"))!)
-        pinIcon.contentTintColor = .secondaryLabelColor
-        pinIcon.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        pinIcon.heightAnchor.constraint(equalToConstant: 14).isActive = true
-        let pinLabel = NSTextField(labelWithString: L10n.text(.diagnostics,"diagnostics.pinLabel")); pinLabel.font = .systemFont(ofSize: 12)
-        pinSwitch.controlSize = .small; pinSwitch.target = self; pinSwitch.action = #selector(togglePin)
-        pinSwitch.setAccessibilityLabel(L10n.text(.diagnostics,"diagnostics.pinLabel"))
-        let pinControls = NSStackView(views: [pinIcon, pinLabel, pinSwitch])
-        pinControls.orientation = .horizontal; pinControls.alignment = .centerY; pinControls.spacing = 6
-        container.addSubview(pinControls); pinControls.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            grid.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            grid.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -18),
-            grid.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            actions.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -12),
-            actions.centerYAnchor.constraint(equalTo: container.bottomAnchor, constant: -23),
-            pinControls.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 12),
-            pinControls.centerYAnchor.constraint(equalTo: actions.centerYAnchor),
-            pinControls.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -12)
-        ])
+        window.contentView = NSHostingView(rootView: DiagnosticsView(
+            display: display,
+            setPinned: { [weak pet] in pet?.preferences.set($0, for: "diagnosticsPinned") },
+            close: { [weak window] in window?.performClose(nil) },
+            report: { [weak self] in self?.copyInformation() ?? "" },
+            didCopy: { [weak window] text in
+                if let window { Self.showCopiedInformation(text, for: window) }
+            }
+        ).modifier(PetAccentTint()))
         NotificationCenter.default.addObserver(self, selector: #selector(keepOnScreen), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
     func updatePin() {
         let pinned = pet?.preferences.bool("diagnosticsPinned") ?? true
-        pinSwitch.state = pinned ? .on : .off
+        if display.pinned != pinned { display.pinned = pinned }
         window.level = pinned ? .floating : .normal
-    }
-    @objc private func togglePin() {
-        pet?.preferences.set(pinSwitch.state == .on, for: "diagnosticsPinned")
     }
     func show(takeFocus: Bool = true) {
         if timer == nil {
@@ -297,15 +301,15 @@ final class DiagnosticsPanel: NSObject, NSWindowDelegate {
         reading.cpu.map { $0 / Double(ProcessInfo.processInfo.processorCount) }
     }
     private func updateMetrics() {
-        func update(_ field: NSTextField, _ value: String) {
-            if field.stringValue != value { field.stringValue = value }
-        }
-        update(fpsValue, number(reading.fps))
-        update(cpuValue, totalCPU.map { number($0) + "%" } ?? "—")
-        update(ramValue, previous.footprint.map(memoryText) ?? L10n.text(.diagnostics,"diagnostics.systemString.text.4"))
-        update(gpuValue, reading.gpu.map { String(format: "%.2f%%", $0) } ?? (previousGPU == nil ? L10n.text(.diagnostics,"diagnostics.systemString.text.4") : "—"))
         let underflows = pet?.animation?.stream?.statistics().underflows
-        update(underflowValue, underflows.map { L10n.format(.diagnostics,"diagnostics.update.text",String(describing:$0)) } ?? "—")
+        let values = [
+            number(reading.fps),
+            totalCPU.map { number($0) + "%" } ?? "—",
+            previous.footprint.map(memoryText) ?? L10n.text(.diagnostics, "diagnostics.systemString.text.4"),
+            reading.gpu.map { String(format: "%.2f%%", $0) } ?? (previousGPU == nil ? L10n.text(.diagnostics, "diagnostics.systemString.text.4") : "—"),
+            underflows.map { L10n.format(.diagnostics, "diagnostics.update.text", String($0)) } ?? "—"
+        ]
+        if display.values != values { display.values = values }
     }
     private func number(_ value: Double?) -> String {
         value.map { String(format: "%.1f", $0) } ?? "—"

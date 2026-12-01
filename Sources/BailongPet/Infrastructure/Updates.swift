@@ -1,4 +1,5 @@
-import AppKit
+import SwiftUI
+import Combine
 
 struct GitHubRelease: Decodable {
     let tag_name: String
@@ -242,35 +243,13 @@ final class UpdateChecker: NSObject {
 final class UpdateWindow: NSObject, NSWindowDelegate {
     private static var current:UpdateWindow?
     private let window = NSWindow(contentRect:NSRect(x:0,y:0,width:600,height:360),styleMask:[.titled,.closable,.miniaturizable],backing:.buffered,defer:false)
-    private let stack = NSStackView()
-    private let status = NSTextField(wrappingLabelWithString:"")
-    private let explanation = NSTextField(wrappingLabelWithString:"")
-    private let versions = NSTextField(wrappingLabelWithString:"")
-    private let timestamp = NSTextField(labelWithString:"")
-    private let heading = NSStackView()
-    private let spinner = NSProgressIndicator()
-    private let notes = AppTextView(frame:NSRect(x:0,y:0,width:552,height:220))
-    private let notesScroll = GutterScrollView()
-    private let notesSection = NSStackView()
-    private let details = AppTextView(frame:NSRect(x:0,y:0,width:552,height:110))
-    private let detailsScroll = GutterScrollView()
-    private let detailsSection = NSStackView()
-    private let disclosure = NSButton()
-    private let copyDetails = ActionButton(L10n.text(.about,"updates.copyDetails")) {}
-    private var detailsExpanded = false
-    private var displayedFailure:String?
-    private let retry = ActionButton(L10n.text(.about,"updates.retry")) {UpdateChecker.shared.check()}
-    private let download = ActionButton(L10n.text(.about,"updates.download")) {}
-    private let close = ActionButton(L10n.text(.about,"updates.close")) {}
-    private let disableAutomatic = ActionButton(L10n.text(.about,"updates.disableAutomatic")) {}
-    private let buttons = NSStackView()
-    private let spacer = NSView()
-    private var automaticPresentation = false
+    private let display = UpdateDisplay()
+    private var host: NSHostingView<UpdateView>!
 
     static func show(check:Bool = true,activate:Bool = true,automaticallyPresented:Bool = false) {
         if current == nil {current = UpdateWindow()}
         guard let current else {return}
-        current.automaticPresentation = automaticallyPresented
+        current.display.automatic = automaticallyPresented
         if check {UpdateChecker.shared.check()}
         current.refresh()
         if !current.window.isVisible && !current.window.isMiniaturized {current.window.center()}
@@ -285,106 +264,135 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
         super.init()
         window.title = L10n.text(.about,"updates.title"); window.isReleasedWhenClosed = false; window.delegate = self
         window.collectionBehavior = [.fullScreenNone]
-        let root = NSView(); window.contentView = root
-        stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 16; stack.distribution = .fill; stack.detachesHiddenViews = true
-        status.font = .systemFont(ofSize:17,weight:.semibold)
-        explanation.font = .systemFont(ofSize:13); explanation.textColor = .secondaryLabelColor
-        versions.font = .systemFont(ofSize:12); timestamp.font = .systemFont(ofSize:11); timestamp.textColor = .secondaryLabelColor
-        for field in [status,explanation,versions,timestamp] {field.isSelectable = true}
-        spinner.style = .spinning; spinner.controlSize = .small; spinner.isDisplayedWhenStopped = false
-        spinner.widthAnchor.constraint(equalToConstant:16).isActive = true
-        spinner.heightAnchor.constraint(equalToConstant:16).isActive = true
-        spinner.setAccessibilityLabel(L10n.text(.about,"updates.text"))
-        heading.alignment = .centerY; heading.spacing = 8; heading.distribution = .fill; heading.detachesHiddenViews = true
-        heading.addArrangedSubview(spinner); heading.addArrangedSubview(status)
-        let metadata = NSStackView(views:[versions,timestamp])
-        metadata.orientation = .vertical; metadata.distribution = .fill; metadata.alignment = .leading; metadata.spacing = 4
-        for (scroll,text) in [(notesScroll,notes),(detailsScroll,details)] {
-            scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false; scroll.borderType = .noBorder
-            text.isEditable = false; text.isSelectable = true; text.drawsBackground = false
-            text.minSize = .zero; text.maxSize = NSSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude)
-            text.isVerticallyResizable = true; text.isHorizontallyResizable = false; text.autoresizingMask = [.width]
-            text.textContainer?.widthTracksTextView = true; text.textContainer?.lineFragmentPadding = 0; text.textContainerInset = NSSize(width:0,height:4)
-            scroll.documentView = text
-        }
-        MarkdownLayoutManager.install(in:notes)
-        notesScroll.heightAnchor.constraint(equalToConstant:220).isActive = true
-        detailsScroll.heightAnchor.constraint(equalToConstant:110).isActive = true
-        details.font = .monospacedSystemFont(ofSize:11,weight:.regular)
-        let notesTitle = NSTextField(labelWithString:L10n.text(.about,"updates.notesTitle")); notesTitle.font = .systemFont(ofSize:13,weight:.semibold)
-        notesSection.orientation = .vertical; notesSection.distribution = .fill; notesSection.alignment = .leading; notesSection.spacing = 8
-        notesSection.addArrangedSubview(notesTitle); notesSection.addArrangedSubview(notesScroll)
-        notesScroll.widthAnchor.constraint(equalTo:notesSection.widthAnchor).isActive = true
-        disclosure.setButtonType(.pushOnPushOff); disclosure.bezelStyle = .disclosure
-        disclosure.title = ""; disclosure.target = self; disclosure.action = #selector(toggleDetails)
-        disclosure.setAccessibilityLabel(L10n.text(.about,"updates.text.2"))
-        let detailTitle = NSTextField(labelWithString:L10n.text(.about,"updates.detailTitle")); detailTitle.font = .systemFont(ofSize:12)
-        let detailsRow = NSStackView(views:[disclosure,detailTitle,NSView(),copyDetails])
-        detailsRow.alignment = .centerY; detailsRow.distribution = .fill; detailsRow.spacing = 6; detailsRow.detachesHiddenViews = true
-        detailsSection.orientation = .vertical; detailsSection.distribution = .fill; detailsSection.alignment = .leading; detailsSection.spacing = 8; detailsSection.detachesHiddenViews = true
-        detailsSection.addArrangedSubview(detailsRow); detailsSection.addArrangedSubview(detailsScroll)
-        for view in [detailsRow,detailsScroll] {view.widthAnchor.constraint(equalTo:detailsSection.widthAnchor).isActive = true}
-        CopyFeedback.attach(to:copyDetails) {UpdateChecker.shared.technicalDetails}
-        close.callback = { [weak self] in self?.window.performClose(nil) }
-        close.keyEquivalent = "\u{1b}"
-        download.callback = {
-            let url = UpdateChecker.shared.releaseURL ?? UpdateChecker.releases
-            if !NSWorkspace.shared.open(url) {showError(L10n.text(.about,"updates.error"),PetFailure(message:url.absoluteString))}
-        }
-        disableAutomatic.callback = { [weak self] in
-            PetPreferences.shared.set(false,for:"automaticallyCheckUpdates")
-            self?.window.performClose(nil)
-        }
-        buttons.spacing = 8; buttons.distribution = .fill; buttons.alignment = .centerY; buttons.detachesHiddenViews = true
-        spacer.setContentHuggingPriority(.defaultLow,for:.horizontal)
-        for view in [heading,explanation,metadata,notesSection,detailsSection,buttons] {stack.addArrangedSubview(view)}
-        root.addSubview(stack); stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo:root.leadingAnchor,constant:24),
-            stack.trailingAnchor.constraint(equalTo:root.trailingAnchor,constant:-24),
-            stack.topAnchor.constraint(equalTo:root.topAnchor,constant:24)
-        ])
-        for view in [heading,explanation,metadata,notesSection,detailsSection,buttons] {view.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true}
+        host = NSHostingView(rootView:UpdateView(checker:.shared, display:display,
+            close:{ [weak self] in self?.window.performClose(nil) }, resize:{ [weak self] in self?.resize() }))
+        window.contentView = host
         NotificationCenter.default.addObserver(self,selector:#selector(refresh),name:UpdateChecker.didChange,object:nil)
-        NotificationCenter.default.addObserver(self,selector:#selector(refreshAutomaticOption),name:PetPreferences.didChange,object:nil)
     }
-    @objc private func toggleDetails() {DisclosureMotion.update(in:window.contentView!) {detailsExpanded.toggle(); refresh()}}
-    @objc private func refreshAutomaticOption() {disableAutomatic.isEnabled = PetPreferences.shared.bool("automaticallyCheckUpdates")}
     @objc private func refresh() {
-        let checker = UpdateChecker.shared, failed = checker.failure != nil
-        if displayedFailure != checker.failure?.detail {detailsExpanded = false; displayedFailure = checker.failure?.detail}
-        status.stringValue = checker.headline
-        spinner.isHidden = !checker.checking
-        if checker.checking {spinner.startAnimation(nil)} else {spinner.stopAnimation(nil)}
-        explanation.stringValue = checker.explanation; explanation.isHidden = checker.explanation.isEmpty
-        let hasNotes = checker.release != nil && !failed
-        notesSection.isHidden = !hasNotes; detailsSection.isHidden = !failed
-        detailsScroll.isHidden = !detailsExpanded; copyDetails.isHidden = !detailsExpanded
-        disclosure.state = detailsExpanded ? .on : .off
-        disclosure.setAccessibilityLabel(detailsExpanded ? L10n.text(.about,"updates.refresh.text") : L10n.text(.about,"updates.text.2"))
-        details.string = checker.technicalDetails
-        versions.stringValue = L10n.format(.about,"updates.complete.error",String(describing:Paths.version)) + (hasNotes ? L10n.format(.about,"updates.refresh.text.2",String(describing:checker.release!.displayTag)) : "")
-        timestamp.stringValue = L10n.text(.about,"updates.refresh.text.3")+checker.lastCheckText
-        retry.keyEquivalent = failed ? "\r" : ""; download.keyEquivalent = !failed && !checker.checking ? "\r" : ""
-        retry.title = failed ? L10n.text(.about,"updates.refresh.heading") : L10n.text(.about,"updates.retry"); retry.isEnabled = !checker.checking; retry.emphasize(failed)
-        download.emphasize(!failed && !checker.checking)
-        close.title = checker.checking ? L10n.text(.about,"updates.refresh.heading.2") : L10n.text(.about,"updates.close")
-        disableAutomatic.isHidden = !automaticPresentation; refreshAutomaticOption()
-        for view in buttons.arrangedSubviews {buttons.removeArrangedSubview(view); view.removeFromSuperview()}
-        let actions = failed ? [disableAutomatic,spacer,download,close,retry] : [disableAutomatic,spacer,retry,close,download]
-        for view in actions {buttons.addArrangedSubview(view)}
-        let body = checker.release?.body?.trimmingCharacters(in:.whitespacesAndNewlines)
-        notes.textStorage?.setAttributedString(MarkdownText.render(body?.isEmpty == false ? body! : L10n.text(.about,"updates.refresh.text.4"),font:.systemFont(ofSize:13)))
-        let width = window.contentView!.bounds.width-48
-        status.preferredMaxLayoutWidth = width-(checker.checking ? 24 : 0)
-        explanation.preferredMaxLayoutWidth = width; versions.preferredMaxLayoutWidth = width
-        window.contentView?.layoutSubtreeIfNeeded()
+        let failure = UpdateChecker.shared.failure?.detail
+        if display.failure != failure {
+            display.expanded = false
+            display.failure = failure
+        }
+        resize()
+    }
+    private func resize() {
+        let size = host.fittingSize
+        guard size.height > 0,window.contentView?.bounds.size != size else {return}
         let top = window.frame.maxY
-        window.setContentSize(NSSize(width:600,height:ceil(stack.fittingSize.height)+44))
+        window.setContentSize(size)
         window.setFrameOrigin(NSPoint(x:window.frame.minX,y:top-window.frame.height))
     }
     func windowWillClose(_ notification:Notification) {
         NotificationCenter.default.removeObserver(self)
         Self.current = nil; UpdateChecker.shared.cancel()
+    }
+}
+
+extension UpdateChecker: ObservableObject {
+    var objectWillChange: Publishers.Map<NotificationCenter.Publisher,Void> {
+        NotificationCenter.default.publisher(for:Self.didChange,object:self).map { _ in () }
+    }
+}
+
+private final class UpdateDisplay: ObservableObject {
+    @Published var automatic = false
+    @Published var expanded = false
+    var failure: String?
+}
+
+private struct UpdateView: View {
+    @ObservedObject var checker: UpdateChecker
+    @ObservedObject var display: UpdateDisplay
+    @ObservedObject private var preferences = PetPreferences.shared
+    let close: () -> Void
+    let resize: () -> Void
+    private func text(_ key:String) -> String { L10n.text(.about,"updates." + key) }
+    private var download: some View {
+        Button(text("download")) {
+            let url = checker.releaseURL ?? UpdateChecker.releases
+            if !NSWorkspace.shared.open(url) { showError(text("error"),PetFailure(message:url.absoluteString)) }
+        }
+    }
+    private var closeButton: some View {
+        Button(text(checker.checking ? "refresh.heading.2" : "close"),action:close).keyboardShortcut(.cancelAction)
+    }
+    private var retry: some View {
+        Button(text(checker.failure == nil ? "retry" : "refresh.heading")) { checker.check() }.disabled(checker.checking)
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:13) {
+            HStack {
+                if checker.checking { ProgressView().controlSize(.small).accessibilityLabel(text("text")) }
+                Text(checker.headline).font(.title3.bold()).textSelection(.enabled)
+            }
+            if !checker.explanation.isEmpty { Text(checker.explanation).foregroundStyle(.secondary).textSelection(.enabled) }
+            VStack(alignment:.leading,spacing:4) {
+                let release = checker.failure == nil ? checker.release : nil
+                Text(L10n.format(.about,"updates.complete.error",Paths.version) + (release.map { L10n.format(.about,"updates.refresh.text.2",$0.displayTag) } ?? ""))
+                Text(text("refresh.text.3") + checker.lastCheckText).font(.caption).foregroundStyle(.secondary)
+            }.textSelection(.enabled)
+            if let release = checker.release,checker.failure == nil {
+                Text(text("notesTitle")).font(.headline)
+                let value = release.body?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+                ReleaseNotes(bodyText:value.isEmpty ? text("refresh.text.4") : value).frame(height:220)
+            }
+            if checker.failure != nil {
+                DisclosureGroup(isExpanded:$display.expanded) {
+                    VStack(alignment:.leading,spacing:6) {
+                        ScrollView { Text(checker.technicalDetails).font(.system(.caption,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
+                            .frame(height:110)
+                        ReportCopyButton(title:text("copyDetails"),value:{ checker.technicalDetails },didCopy:{ _ in })
+                    }
+                } label: { Text(text("detailTitle")) }
+            }
+            HStack {
+                if display.automatic {
+                    Button(text("disableAutomatic")) { preferences.set(false,for:"automaticallyCheckUpdates"); close() }
+                        .disabled(!preferences.bool("automaticallyCheckUpdates"))
+                }
+                Spacer()
+                if checker.failure != nil {
+                    download
+                    closeButton
+                    retry.keyboardShortcut(.defaultAction)
+                } else {
+                    retry
+                    closeButton
+                    if checker.checking { download } else { download.keyboardShortcut(.defaultAction) }
+                }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(24).frame(width:600).fixedSize(horizontal:false,vertical:true)
+        .onChange(of:display.expanded) { _,_ in DispatchQueue.main.async(execute:resize) }
+        .onReceive(checker.objectWillChange) { _ in DispatchQueue.main.async(execute:resize) }
+        .modifier(PetAccentTint())
+    }
+}
+
+private struct ReleaseNotes: NSViewRepresentable {
+    let bodyText: String
+    final class Coordinator { var rendered: String? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context:Context) -> NSScrollView {
+        let notes = AppTextView(frame:.zero)
+        notes.isEditable = false
+        notes.isSelectable = true
+        notes.drawsBackground = false
+        notes.isVerticallyResizable = true
+        notes.autoresizingMask = [.width]
+        notes.textContainer?.widthTracksTextView = true
+        MarkdownLayoutManager.install(in:notes)
+        let scroll = GutterScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.documentView = notes
+        return scroll
+    }
+    func updateNSView(_ view:NSScrollView,context:Context) {
+        guard context.coordinator.rendered != bodyText else { return }
+        context.coordinator.rendered = bodyText
+        (view.documentView as? NSTextView)?.textStorage?.setAttributedString(MarkdownText.render(bodyText,font:.systemFont(ofSize:13)))
     }
 }

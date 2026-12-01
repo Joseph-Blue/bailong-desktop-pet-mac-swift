@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 import QuartzCore
 
 private final class PetSpritePanel: PetWindow {
@@ -254,9 +254,11 @@ final class PetController: NSObject, NSMenuDelegate {
         observationTokens.append(NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in self?.keepOnScreen() })
         let startup = NSPanel(contentRect:NSRect(x:0,y:0,width:440,height:108),styleMask:[.titled],backing:.buffered,defer:false)
         startup.title = preferences.appName; startup.isReleasedWhenClosed = false; startup.hidesOnDeactivate = false
-        let heading = label(preferences.fixedText(L10n.text(.dialogue,"dialogue.loadingPet"))); heading.frame = NSRect(x:24,y:60,width:392,height:24)
-        let progress = NSProgressIndicator(frame:NSRect(x:24,y:28,width:392,height:16)); progress.isIndeterminate = true; progress.style = .bar; progress.startAnimation(nil)
-        startup.contentView?.addSubview(heading); startup.contentView?.addSubview(progress)
+        let loadingTitle = preferences.fixedText(L10n.text(.dialogue,"dialogue.loadingPet"))
+        startup.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 12) {
+            Text(loadingTitle)
+            ProgressView().progressViewStyle(.linear)
+        }.padding(24).frame(width: 440, height: 108))
         startup.center(); if !hidden {startup.orderFrontRegardless()}; self.startup = startup
         play(catalog.idle, "idle")
         updateDiagnostics()

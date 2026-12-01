@@ -6,6 +6,13 @@ struct PetFailure: LocalizedError { let message: String; var errorDescription: S
 enum Paths {
     static let isReleaseBuild = Bundle.main.object(forInfoDictionaryKey:"BailongReleaseBuild") as? Bool == true
     static let localBuildCommit = Bundle.main.object(forInfoDictionaryKey:"BailongLocalBuildCommit") as? String
+    static var localBuildSource: String? {
+        guard !isReleaseBuild, let commit = localBuildCommit else { return nil }
+        let branch = Bundle.main.object(forInfoDictionaryKey:"BailongLocalBuildBranch") as? String
+        let dirty = Bundle.main.object(forInfoDictionaryKey:"BailongLocalBuildDirty") as? Bool == true
+        return [branch, String(commit.prefix(8)), dirty ? L10n.text(.about,"aboutPage.uncommitted") : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
     static let project = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     static let resources: URL = {
         if Bundle.main.bundleURL.pathExtension == "app" { return Bundle.main.resourceURL! }

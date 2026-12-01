@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 private final class BubbleHeadingField:NSTextField {
     var colorsChanged:(() -> Void)?
@@ -30,6 +30,7 @@ final class Bubble {
         closeButtonScreenMidX = (screenFrame ?? window.screen?.visibleFrame)?.midX
         refreshCloseButtonPosition()
     }
+    private let surface = NSHostingView(rootView: AnyView(EmptyView()))
     private let title = BubbleHeadingField(wrappingLabelWithString:"")
     private let headingSpinner = NSTextField(labelWithString:"")
     private let headingIcon = TaskActivitySymbolView(frame:.zero)
@@ -245,7 +246,10 @@ final class Bubble {
         workspace.isHidden = true
         workspace.onOpen = {FinderFileReveal.openDirectory($0)}
         workspace.onStatusChange = { [weak self] in self?.updateWorkspacePresentation() }
-        content.body.addSubview(workspace)
+        surface.sizingOptions = []
+        surface.frame = content.body.bounds
+        surface.autoresizingMask = [.width, .height]
+        content.body.addSubview(surface)
         title.isSelectable = false; title.font = .boldSystemFont(ofSize:13)
         title.colorsChanged = { [weak self] in
             guard let self else {return}
@@ -349,7 +353,6 @@ final class Bubble {
         taskProgress.isHidden = true; taskProgress.textColor = .secondaryLabelColor
         taskProgressIcon.isHidden = true
         headingSpinner.isHidden = true; headingIcon.isHidden = true
-        for v in [title,headingSpinner,headingIcon,scroll,closeButton,details,codexButton,retryButton,elapsedIcon,elapsedLabel,taskProgressIcon,taskProgress,previousQuestion!,skipQuestion!,approvalReject!,approvalAllow!,previousCard!,nextCard!,replyButton!,cardCount] as [NSView] { content.body.addSubview(v) }
     }
     func suppressWorkspace(_ suppressed:Bool) {
         guard workspaceSuppressed != suppressed else {return}
@@ -430,30 +433,74 @@ final class Bubble {
     }
     private func refreshCloseButtonPosition() {
         guard updateCloseButtonSide() else {return}
-        layoutHeading(in:window.frame.size)
-        window.refreshContentCursor()
+        layout(bodyHeight:layoutBodyHeight)
     }
-    private func layoutHeading(in size:NSSize) {
-        let margin = 16*scale
-        let prefixX = margin+(closeButtonOnRight ? 0 : closeButtonSlotWidth)
-        let spinnerWidth = self.spinnerWidth
-        let prefixWidth = headingPrefixWidth(spinnerWidth:spinnerWidth)
-        title.frame = NSRect(x:prefixX+prefixWidth,y:size.height-margin-headingHeight,
-                             width:max(1,size.width-headingReservedWidth-prefixWidth),height:headingHeight)
-        if headingActivity != nil {
-            headingSpinner.font = title.font
-            headingSpinner.frame = NSRect(x:prefixX,y:title.frame.minY,width:spinnerWidth,height:headingHeight)
-            if !headingSpinner.isHidden {
-                InlineStatusLayout.alignBraille(headingSpinner,to:InlineStatusLayout.baseline(of:title))
+
+    private func slot(_ view: NSView) -> some View {
+        FlexibleNativeControl(view: view).id(ObjectIdentifier(view))
+    }
+
+    @ViewBuilder private var header: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if !closeButtonOnRight { closeSlot }
+            if headingActivity != nil {
+                if !headingSpinner.isHidden {
+                    slot(headingSpinner).frame(width: spinnerWidth, height: firstHeadingLineHeight)
+                }
+                slot(headingIcon).frame(width: headingIcon.layoutSize.width, height: firstHeadingLineHeight)
+                    .padding(.trailing, 6 * scale)
             }
-            headingIcon.frame.origin.x = prefixX+spinnerWidth
-            InlineStatusLayout.align(headingIcon,to:title,side:headingIcon.layoutSize.height,width:headingIcon.layoutSize.width)
+            slot(title).frame(maxWidth: .infinity).frame(height: headingHeight)
+            if taskStartedAt != nil {
+                HStack(spacing: 3 * scale) {
+                    slot(elapsedIcon).frame(width: 13 * scale, height: 13 * scale)
+                    slot(elapsedLabel).frame(width: elapsedLabel.fittingSize.width)
+                }.frame(width: elapsedLayoutWidth, height: firstHeadingLineHeight).padding(.leading, 10 * scale)
+            }
+            if closeButtonOnRight { closeSlot }
         }
-        if taskStartedAt != nil {layoutElapsed(in:size)}
-        let closeSide = 24*scale
-        let inset = margin-2*scale
-        closeButton.frame.origin.x = closeButtonOnRight ? size.width-inset-closeSide : inset
-        InlineStatusLayout.align(closeButton,to:title,side:closeSide)
+    }
+
+    private var firstHeadingLineHeight: CGFloat {
+        let font = title.font!
+        return ceil(font.ascender - font.descender + font.leading) + 4
+    }
+
+    private var closeSlot: some View {
+        slot(closeButton).frame(width: 24 * scale, height: 24 * scale)
+            .frame(width: closeButtonSlotWidth, height: firstHeadingLineHeight, alignment: closeButtonOnRight ? .trailing : .leading)
+    }
+
+    @ViewBuilder private func actionRow(codexInNavigation: Bool) -> some View {
+        HStack(spacing: 8 * scale) {
+            if !previousQuestion.isHidden {
+                slot(previousQuestion); slot(skipQuestion)
+            } else if !codexButton.isHidden && !codexInNavigation {
+                slot(codexButton)
+            }
+            if !details.isHidden { slot(details) }
+            if !retryButton.isHidden {
+                if details.isHidden { Color.clear }
+                slot(retryButton)
+            }
+        }
+    }
+
+    private func navigationRow(codexInNavigation: Bool) -> some View {
+        HStack(spacing: 8 * scale) {
+            HStack(spacing: 8 * scale) {
+                if !previousCard.isHidden {
+                    slot(previousCard).frame(width: buttonHeight)
+                    slot(cardCount)
+                    slot(nextCard).frame(width: buttonHeight)
+                }
+            }.frame(maxWidth: .infinity)
+            Group {
+                if codexInNavigation { slot(codexButton) }
+                else if !replyButton.isHidden { slot(replyButton) }
+                else { Color.clear }
+            }.frame(maxWidth: .infinity)
+        }
     }
     private func layout(bodyHeight: Double) {
         layoutBodyHeight = bodyHeight
@@ -468,7 +515,6 @@ final class Bubble {
         let firstLineHeight = (font.ascender-font.descender+font.leading).rounded(.up)+4
         headingHeight = max(firstLineHeight,title.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:headingWidth,height:CGFloat.greatestFiniteMagnitude)).height.rounded(.up))
         let buttonHeight = self.buttonHeight, gap = 8*scale
-        let columnWidth = (w-2*margin-gap)/2
         let codexInNavigation = pendingAttention && !codexButton.isHidden
         let hasActionRow = !details.isHidden || !retryButton.isHidden || (!codexButton.isHidden && !codexInNavigation)
         let actionsHeight = hasActionRow ? buttonHeight+gap : 0
@@ -479,7 +525,6 @@ final class Bubble {
         let workspaceHeight = workspaceAttached ? workspaceContentHeight+(bodyHeight > 0 ? 1 : 4)*scale : 0
         let rawControlsFooter = actionsHeight+navigationHeight+approvalHeight
         let controlsFooter = rawControlsFooter-(workspaceAttached && rawControlsFooter > 0 ? gap-4*scale : 0)
-        let footer = controlsFooter+workspaceHeight
         // 关闭、标题首行与计时同一行；标题按剩余宽度换行，不缩字或截断。
         let progressFont = taskProgress.font ?? .systemFont(ofSize:11*scale)
         let progressIconSize = taskProgressIcon.layoutSize
@@ -493,47 +538,50 @@ final class Bubble {
         let desiredHeight:CGFloat = (usesCustomAspect ? max(baseChromeHeight+(bodyHeight > 0 ? 24*scale : 0),w/preferences.number("bubbleAspectRatio")) : baseChromeHeight+bodyHeight)+progressHeight+workspaceHeight
         let h = min(questionSize?.height ?? desiredHeight,kind == "progressToast" ? 180*scale+workspaceHeight : .greatestFiniteMagnitude,placementArea?.height ?? .greatestFiniteMagnitude)
         let targetTextHeight = ceil(max(0,h-chromeHeight))
-        let isToast = kind == "progressToast"
-        motion.onResize = { [weak self] size in
-            guard let self else {return}
-            let height = size.height
-            let bodyLayout = isToast ? BubbleBodyLayout(width:size.width,scale:scale) : targetBodyLayout
-            self.updateCloseButtonSide()
-            self.layoutHeading(in:size)
-            self.workspace.frame = NSRect(x:bodyLayout.inset,y:bottomMargin+controlsFooter,width:bodyLayout.contentWidth,height:workspaceContentHeight)
-            let progressY = self.title.frame.minY-progressHeight
-            self.taskProgressIcon.frame = NSRect(x:bodyLayout.inset,y:progressY+(progressLineHeight-progressIconSide)/2,width:progressIconSize.width,height:progressIconSide)
-            self.taskProgress.frame = NSRect(x:bodyLayout.inset+progressIconSize.width+6*scale,y:progressY,width:max(0,bodyLayout.contentWidth-progressIconSize.width-6*scale),height:progressLineHeight)
-            InlineStatusLayout.align(self.taskProgressIcon,toLineIn:self.taskProgress,font:progressFont,side:progressIconSide,width:progressIconSize.width)
-            if !self.taskProgress.isHidden {self.taskProgress.start()}
-            let textHeight = max(0,height-chromeHeight)
-            let viewport = bodyLayout.viewport(y:bottomMargin+footer,height:ceil(textHeight))
-            self.scroll.setViewport(viewport,targetHeight:targetTextHeight)
-            self.scroll.isHidden = self.scroll.bodyHeight <= 0
-            // 两列共享边界与控件高度；翻页留在左下，正文高度不影响导航位置。
-            let navigationY = bottomMargin, actionY = navigationY+navigationHeight
-            let allowOnLeft = self.preferences.string("approvalButtonOrder") == "allowLeft"
-            self.approvalReject.frame = NSRect(x:allowOnLeft ? margin+columnWidth+gap : margin,y:actionY+actionsHeight,width:columnWidth,height:buttonHeight)
-            self.approvalAllow.frame = NSRect(x:allowOnLeft ? margin : margin+columnWidth+gap,y:actionY+actionsHeight,width:columnWidth,height:buttonHeight)
-            self.previousCard.frame = NSRect(x:margin,y:navigationY,width:buttonHeight,height:buttonHeight)
-            let countHeight = self.cardCount.intrinsicContentSize.height
-            self.cardCount.frame = NSRect(x:margin+buttonHeight+gap,y:navigationY+(buttonHeight-countHeight)/2,width:columnWidth-2*(buttonHeight+gap),height:countHeight)
-            self.nextCard.frame = NSRect(x:margin+columnWidth-buttonHeight,y:navigationY,width:buttonHeight,height:buttonHeight)
-            self.replyButton.frame = NSRect(x:margin+columnWidth+gap,y:navigationY,width:columnWidth,height:buttonHeight)
-            if codexInNavigation {self.codexButton.frame = self.replyButton.frame}
-            self.retryButton.frame = NSRect(x:margin+columnWidth+gap,y:actionY,width:columnWidth,height:buttonHeight)
-            if !self.previousQuestion.isHidden {
-                let questionColumn = (w-2*margin-2*gap)/3
-                self.previousQuestion.frame = NSRect(x:margin,y:actionY,width:questionColumn,height:buttonHeight)
-                self.skipQuestion.frame = NSRect(x:margin+questionColumn+gap,y:actionY,width:questionColumn,height:buttonHeight)
-                self.details.frame = NSRect(x:margin+2*(questionColumn+gap),y:actionY,width:questionColumn,height:buttonHeight)
-            } else if !self.codexButton.isHidden && !codexInNavigation {
-                self.codexButton.frame = NSRect(x:margin,y:actionY,width:self.details.isHidden ? w-2*margin : columnWidth,height:buttonHeight)
-                self.details.frame = NSRect(x:margin+columnWidth+gap,y:actionY,width:columnWidth,height:buttonHeight)
-            } else {
-                self.details.frame = self.retryButton.isHidden ? NSRect(x:margin,y:actionY,width:w-2*margin,height:buttonHeight) : NSRect(x:margin,y:actionY,width:columnWidth,height:buttonHeight)
+        updateCloseButtonSide()
+        headingSpinner.font = title.font
+        scroll.isHidden = scroll.bodyHeight <= 0
+        let viewport = targetBodyLayout.viewport(y: 0, height: targetTextHeight)
+        let compact = kind == "progressToast"
+        let allowFirst = preferences.string("approvalButtonOrder") == "allowLeft"
+        surface.rootView = AnyView(VStack(alignment: .leading, spacing: 0) {
+            header.padding(.horizontal, margin).frame(height: headingHeight)
+            if progressHeight > 0 {
+                HStack(spacing: 6 * scale) {
+                    slot(taskProgressIcon).frame(width: progressIconSize.width, height: progressIconSide)
+                    slot(taskProgress)
+                }.frame(height: progressLineHeight).padding(.top, 4 * scale)
+                    .padding(.horizontal, targetBodyLayout.inset)
             }
-        }
+            BubbleViewport(scroll: scroll, targetHeight: targetTextHeight)
+                .frame(width: compact ? nil : viewport.width)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(.leading, targetBodyLayout.inset)
+                .padding(.trailing, compact ? max(0, w - viewport.maxX) : 0)
+                .padding(.top, bodyGap)
+            if workspaceAttached {
+                slot(workspace).frame(height: workspaceContentHeight)
+                    .padding(.horizontal, targetBodyLayout.inset)
+                    .padding(.top, workspaceHeight - workspaceContentHeight)
+            }
+            VStack(spacing: 0) {
+                if approvalHeight > 0 {
+                    HStack(spacing: gap) {
+                        slot(allowFirst ? approvalAllow : approvalReject)
+                        slot(allowFirst ? approvalReject : approvalAllow)
+                    }.frame(height: buttonHeight).padding(.top, workspaceAttached ? 4 * scale : gap)
+                }
+                if hasActionRow {
+                    actionRow(codexInNavigation: codexInNavigation).frame(height: buttonHeight)
+                        .padding(.top, workspaceAttached && approvalHeight == 0 ? 4 * scale : gap)
+                }
+                if navigationHeight > 0 {
+                    navigationRow(codexInNavigation: codexInNavigation).frame(height: buttonHeight)
+                        .padding(.top, workspaceAttached && approvalHeight == 0 && !hasActionRow ? 4 * scale : navigationGap)
+                }
+            }.padding(.horizontal, margin)
+        }.padding(.top, margin).padding(.bottom, bottomMargin))
+        if !taskProgress.isHidden { taskProgress.start() }
         motion.resize(to:NSSize(width:w,height:h))
         window.refreshContentCursor()
     }
@@ -840,18 +888,6 @@ final class Bubble {
         let color = taskFinishedAt == nil ? NSColor.labelColor : status == "completed" ? StatusTextColor.green : ["failed","interrupted","cancelled","canceled"].contains(status ?? "") ? StatusTextColor.red : StatusTextColor.secondary
         elapsedIcon.contentTintColor = color; elapsedLabel.textColor = color
     }
-    private func layoutElapsed(in size: NSSize) {
-        let margin = 16*scale+(closeButtonOnRight ? closeButtonSlotWidth : 0), side = 13*scale
-        elapsedLabel.font = .monospacedDigitSystemFont(ofSize:11*scale,weight:.medium)
-        elapsedLabel.maximumNumberOfLines = 1; elapsedLabel.usesSingleLineMode = true
-        let textSize = elapsedLabel.fittingSize
-        // 使用原生标签的第一行基线，不以整个多行标题的矩形中心对齐。
-        let baseline = InlineStatusLayout.baseline(of:title)
-        elapsedLabel.frame = NSRect(x:size.width-margin-textSize.width,y:0,width:textSize.width,height:textSize.height)
-        InlineStatusLayout.align(elapsedLabel,to:baseline)
-        elapsedIcon.frame = NSRect(x:elapsedLabel.frame.minX-3*scale-side,y:0,width:side,height:side)
-        InlineStatusLayout.align(elapsedIcon,to:elapsedLabel,side:side)
-    }
     private func refreshElapsed() {
         guard let start = taskStartedAt else {return}
         let value = TaskTiming.elapsed(start:start,end:taskFinishedAt ?? Date())
@@ -859,7 +895,6 @@ final class Bubble {
             elapsedLabel.stringValue = value; elapsedLabel.setAccessibilityLabel(L10n.text(.tasks,"bubble.refreshElapsed.text")+value)
         }
         if visible && abs(elapsedGroupWidth-elapsedLayoutWidth) > 0.5 {layout(bodyHeight:layoutBodyHeight)}
-        layoutElapsed(in:window.frame.size)
     }
     func finishTask(_ key: String, status: String) {
         cardStore.finishTask(key,status:status)
@@ -975,6 +1010,7 @@ final class Bubble {
     private func releaseHiddenDisplay() {
         // 卡片及问卷草稿已由 cardStore 保存；淡出结束后释放当前显示的独立持有。
         window.makeFirstResponder(nil)
+        surface.rootView = AnyView(EmptyView())
         scroll.documentView = nil; taskList = nil
         text.releaseRenderedContent(); text.hoverHelp = nil
         currentBody = ""; plainHeading = ""; renderedHeadingSignature = ""; title.stringValue = ""; title.hoverHelp = nil

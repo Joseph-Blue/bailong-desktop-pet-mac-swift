@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 enum MessageSettingsPage {
     static let workspaceStatusGroupTitle = L10n.text(.settings,"messages.workspaceStatusGroupTitle")
@@ -39,29 +39,7 @@ enum MessageSettingsPage {
                 return start+"–"+end+(start == end ? L10n.text(.settings,"messages.time.text") : "")
             }
         }
-        func button(for row:String,requires:[String],form:SettingsForm) -> SettingsValueButton {
-            let title = title(for:row)
-            let button = SettingsValueButton(label:title,preferences:form.preferences) { editor in
-                switch self {
-                case let .number(key,unit):
-                    let range = PetPreferences.ranges[key]!
-                    let slider = editor.slider(title,key,range:range,suffix:unit,minimumLabel:range.lowerBound == 0 ? L10n.text(.settings,"messages.summary.text") : nil)
-                    editor.fill(slider,in:editor.content)
-                case .hours:
-                    editor.fill(editor.time(L10n.text(.settings,"messages.button.text"),"quietStart"),in:editor.content)
-                    editor.fill(editor.time(L10n.text(.settings,"messages.button.text.2"),"quietEnd"),in:editor.content)
-                }
-            }
-            let available:(PetPreferences) -> Bool = {prefs in requires.allSatisfy {prefs.bool($0)}}
-            if !requires.isEmpty {_ = form.conditional(button,when:available)}
-            form.observeValues { [weak button] prefs in
-                guard let button else {return}
-                let value = summary(prefs)
-                if value != button.title {button.title = value; button.setAccessibilityValue(value)}
-                if !available(prefs) {button.closeEditor()}
-            }
-            return button
-        }
+
     }
 
     private enum Control {
@@ -224,79 +202,147 @@ enum MessageSettingsPage {
         }
     }
 
-    static func render(form:SettingsForm,topic:Topic?,onPreview:@escaping (MessagePurpose) -> Void) {
-        for group in groups where topic == nil || group.topic == topic {
-            // 主页按原顺序展示所有控件；子页已在开关旁提供的值只显示一次。
-            let inlineKeys = Set(group.rows.flatMap { row -> [String] in
-                guard topic != nil,case .toggle(_,let value) = row.control else {return []}
-                return value?.keys ?? []
-            })
-            let rows = group.rows.compactMap { row -> NSView? in
-                if let key = row.control.key,inlineKeys.contains(key) {return nil}
-                switch row.control {
-                case let .toggle(key,adjustment):
-                    let button = topic == nil ? nil : adjustment?.button(for:row.title,requires:row.quickRequires,form:form)
-                    return form.toggle(row.title,key,detail:row.detail,requires:row.requires,accessory:button)
-                case let .choice(key,options,width):
-                    return form.choice(row.title,key,options,width:width,detail:row.detail,help:row.help,requires:row.requires)
-                case let .slider(key,suffix,minimumLabel):
-                    if topic != nil,let value = row.quickValue {
-                        return form.row(value.title(for:row.title),control:value.button(for:row.title,requires:row.requires,form:form))
+    struct Page: View {
+        @ObservedObject var preferences: PetPreferences
+        let topic: Topic?
+        let recoveryReason: String?
+        let back: () -> Void
+        let onPreview: (MessagePurpose) -> Void
+
+        var body: some View {
+            if topic != nil { Button(action: back) { Label(SettingsSection.messages.title, systemImage: "chevron.backward") } }
+            ForEach(groups.filter { topic == nil || $0.topic == topic }, id: \.title) { group in
+                let inlineKeys = Set(group.rows.flatMap { row -> [String] in
+                    guard topic != nil, case .toggle(_,let value) = row.control else { return [] }
+                    return value?.keys ?? []
+                })
+                Section {
+                    ForEach(group.rows, id: \.title) { row in
+                        if !inlineKeys.contains(row.control.key ?? "") && row.requires.allSatisfy(preferences.bool) {
+                            rowContent(row, group: group.title).id(group.title + "/" + row.title)
+                        }
                     }
-                    return form.slider(row.title,key,range:PetPreferences.ranges[key]!,suffix:suffix,
-                                       detail:row.detail,requires:row.requires,minimumLabel:minimumLabel)
-                case .time(let key):
-                    return form.time(row.title,key,requires:row.requires)
-                case .gitStatusStyle:
-                    return form.segmented(row.title,GitStatusStyle.key,GitStatusStyle.options,footer:gitStatusLegend(form:form))
-                case .preview:
-                    return form.row(row.title,control:ActionButton(L10n.text(.settings,"messages.render.button")) {onPreview(.result)})
-                }
+                } header: {
+                    Label {
+                        Text(group.title)
+                    } icon: {
+                        if let image = group.image?() { Image(nsImage:image).resizable().scaledToFit().frame(width:15,height:15) }
+                        else if let symbol = group.symbol { Image(systemName:symbol) }
+                    }.id(group.title)
+                } footer: { if let detail = group.detail { Text(detail) } }
             }
-            form.group(group.title,rows,symbol:group.symbol,image:group.image?(),detail:group.detail)
+        }
+        @ViewBuilder private func rowContent(_ row: Row, group: String) -> some View {
+            switch row.control {
+            case .toggle(let key,let adjustment):
+                SettingsField(title:row.title, detail:row.detail) {
+                    HStack {
+                        if topic != nil, let adjustment, row.quickRequires.allSatisfy(preferences.bool) {
+                            ValueEditor(value:adjustment,row:row.title,group:group,preferences:preferences)
+                        }
+                        Toggle(row.title,isOn:preferences.toggleBinding(key)).labelsHidden().toggleStyle(.switch)
+                            .disabled(key == "recordHistory" && recoveryReason != nil)
+                    }
+                }
+            case let .choice(key,options,width):
+                SettingsField(title:row.title,detail:row.detail) {
+                    HStack {
+                        if let help = row.help { HoverHelpIcon(label:row.title,message:help).frame(width:15,height:15) }
+                        SettingsChoice(title:row.title,options:options,selection:preferences.choiceBinding(key),width:width)
+                    }
+                }
+            case let .slider(key,suffix,minimumLabel):
+                if topic != nil, let value = row.quickValue {
+                    SettingsField(title:value.title(for:row.title)) {
+                        ValueEditor(value:value,row:row.title,group:group,preferences:preferences)
+                    }
+                } else {
+                    SettingsField(title:row.title,detail:row.detail) {
+                        PreferenceSlider(title:row.title,value:preferences.numberBinding(key),range:PetPreferences.ranges[key]!,
+                                         suffix:suffix,minimumLabel:minimumLabel)
+                    }
+                }
+            case .time(let key):
+                SettingsField(title:row.title) { MessageTimePicker(title:row.title,minutes:preferences.numberBinding(key)) }
+            case .gitStatusStyle:
+                SettingsField(title:row.title) {
+                    Picker(row.title,selection:preferences.choiceBinding(GitStatusStyle.key)) {
+                        ForEach(GitStatusStyle.options,id:\.0) { Text($0.1).tag($0.0) }
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                let terms = preferences.gitTerminology
+                let legend = GitStatusText.settingsLegend(preferences.gitStatusStyle, terms:terms)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(settingsText("messageSettingsPage.heading.labelWithString")).font(.caption.bold())
+                    HStack {
+                        SettingsLegend(content: GitStatusText.settingsRepositories(terms)).fixedSize()
+                        HoverHelpIcon(label:terms.text("gitStatusText.rows.text"),message:"",richMessage:GitStatusText.additionalRepositoryLegend(terms)).frame(width:13,height:13)
+                        SettingsLegend(content: legend.clean).fixedSize()
+                    }
+                    SettingsLegend(content:legend.indicators)
+                }
+            case .preview:
+                SettingsField(title:row.title) { Button(settingsText("messages.render.button")) { onPreview(.result) } }
+            }
         }
     }
 
-    private static func gitStatusLegend(form:SettingsForm) -> NSView {
-        let font = GitStatusText.settingsLegendFont
-        let heading = NSTextField(labelWithString:L10n.text(.settings,"messageSettingsPage.heading.labelWithString"))
-        heading.font = .systemFont(ofSize:font.pointSize,weight:.semibold)
-        let repositories = NSTextField(labelWithString:"")
-        let symbol = NSImage(systemSymbolName:"info.circle",accessibilityDescription:nil)!
-        let info = NSTextField(labelWithString:"")
-        info.setAccessibilityElement(true)
-        let clean = NSTextField(labelWithString:"")
-        let repositoryRow = NSStackView(views:[repositories,info,clean])
-        repositoryRow.orientation = .horizontal
-        repositoryRow.alignment = .firstBaseline
-        repositoryRow.spacing = 4
-        repositoryRow.setCustomSpacing(20,after:info)
+    private struct ValueEditor: View {
+        let value: Value
+        let row: String
+        let group: String
+        @ObservedObject var preferences: PetPreferences
+        @EnvironmentObject private var location: SettingsPageLocation
+        @ViewState private var presented = false
+        private var anchor: String { group + "/" + value.title(for:row) }
 
-        let indicators = NSTextField(wrappingLabelWithString:"")
-        indicators.isSelectable = false
-        indicators.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let legend = NSStackView(views:[heading,repositoryRow,indicators])
-        legend.orientation = .vertical
-        legend.alignment = .leading
-        legend.spacing = 2
-        indicators.widthAnchor.constraint(equalTo:legend.widthAnchor).isActive = true
-        var previousTerms:GitTerminology?
-        form.observeValues { [weak clean,weak indicators,weak repositories,weak info] preferences in
-            let terms = preferences.gitTerminology
-            if previousTerms != terms {
-                previousTerms = terms
-                repositories?.attributedStringValue = GitStatusText.settingsRepositories(terms)
-                let infoTitle = terms.text("gitStatusText.rows.text")
-                let infoText = NSMutableAttributedString(attributedString:InlineStatusLayout.imageAttachment(symbol,description:infoTitle,font:font,side:font.pointSize,color:.secondaryLabelColor))
-                infoText.addAttribute(.font,value:font,range:NSRange(location:0,length:infoText.length))
-                info?.attributedStringValue = infoText
-                info?.setAccessibilityLabel(infoTitle)
-                info?.setHoverHelp(GitStatusText.additionalRepositoryLegend(terms))
+        var body: some View {
+            Button { presented.toggle() } label: {
+                HStack(spacing:4) { Text(value.summary(preferences)); Image(systemName:"chevron.down").imageScale(.small) }
+            }.accessibilityLabel(value.title(for:row)).controlSize(.small)
+            .popover(isPresented:$presented) {
+                VStack(alignment:.leading,spacing:10) {
+                    switch value {
+                    case .number(let key,let unit):
+                        Text(value.title(for:row)).font(.headline)
+                        let range = PetPreferences.ranges[key]!
+                        PreferenceSlider(title:value.title(for:row),value:preferences.numberBinding(key),range:range,suffix:unit,
+                                         minimumLabel:range.lowerBound == 0 ? settingsText("messages.summary.text") : nil)
+                    case .hours:
+                        ForEach([("quietStart","messages.button.text"),("quietEnd","messages.button.text.2")],id:\.0) { key,title in
+                            LabeledContent(settingsText(title)) { MessageTimePicker(title:settingsText(title),minutes:preferences.numberBinding(key)) }
+                        }
+                    }
+                }.frame(minWidth:265).padding(14)
             }
-            let content = GitStatusText.settingsLegend(preferences.gitStatusStyle,terms:terms)
-            if let clean,!clean.attributedStringValue.isEqual(to:content.clean) {clean.attributedStringValue = content.clean}
-            if let indicators,!indicators.attributedStringValue.isEqual(to:content.indicators) {indicators.attributedStringValue = content.indicators}
+            .id(anchor)
+            .onChange(of:location.target, initial:true) { _, target in if target?.title == anchor { presented = true } }
         }
-        return legend
+    }
+}
+
+private struct MessageTimePicker: View {
+    let title: String
+    @Binding var minutes: Double
+    var body: some View {
+        DatePicker(title,selection:Binding(get: {
+            let minute = Int(minutes)
+            return Calendar.current.date(from:DateComponents(year:2026,month:1,day:1,hour:minute/60,minute:minute%60))!
+        },set: { date in
+            let parts = Calendar.current.dateComponents([.hour,.minute],from:date)
+            minutes = Double((parts.hour ?? 0)*60 + (parts.minute ?? 0))
+        }),displayedComponents:.hourAndMinute).labelsHidden().environment(\.locale,Locale(identifier:"zh_CN"))
+    }
+}
+
+private struct SettingsLegend: NSViewRepresentable {
+    let content: NSAttributedString
+    func makeNSView(context: Context) -> NSTextField { NSTextField(wrappingLabelWithString:"") }
+    func updateNSView(_ field: NSTextField, context: Context) {
+        if !field.attributedStringValue.isEqual(to:content) { field.attributedStringValue = content }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        return nsView.cell?.cellSize(forBounds:NSRect(x:0,y:0,width:width,height:CGFloat.greatestFiniteMagnitude))
     }
 }

@@ -1,11 +1,10 @@
-import AppKit
+import SwiftUI
 
 // 独立的单行工作区状态条；仅支持常驻显示与隐藏两种状态，不改变历史或输入目标。
 final class WorkspaceStatusPanel {
     private let panel = PetWindow(contentRect:NSRect(x:0,y:0,width:320,height:40),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     private lazy var motion = BubbleMotion(window:panel)
     private let workspace = WorkspaceStatusView()
-    private let stack = NSStackView()
     private let preferences = PetPreferences.shared
     private var observer:NSObjectProtocol?
     private var conversation:Conversation?, executing = false
@@ -25,17 +24,14 @@ final class WorkspaceStatusPanel {
         let background = BubbleBackgroundView()
         panel.contentView = background
         let close = BubbleCloseButton(); close.onClose = { [weak self] in self?.preferences.set(false,for:"gitWindowEnabled") }
-        close.widthAnchor.constraint(equalToConstant:22).isActive = true
-        close.heightAnchor.constraint(equalToConstant:22).isActive = true
         workspace.configure(compact:false,fontSize:13,monochromeDirectory:true)
         workspace.spacing = 6
-        [close,workspace].forEach {stack.addArrangedSubview($0)}
-        stack.orientation = .horizontal; stack.alignment = .centerY; stack.spacing = 6; stack.distribution = .fill
-        background.body.addSubview(stack); stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo:background.body.leadingAnchor,constant:10),stack.trailingAnchor.constraint(equalTo:background.body.trailingAnchor,constant:-10),
-            stack.topAnchor.constraint(equalTo:background.body.topAnchor,constant:8),stack.bottomAnchor.constraint(equalTo:background.body.bottomAnchor,constant:-8)
-        ])
+        let host = NSHostingView(rootView: HStack(spacing: 6) {
+            NativeControl(view: close).frame(width: 22, height: 22)
+            FlexibleNativeControl(view: workspace)
+        }.padding(.horizontal, 10).padding(.vertical, 8))
+        host.sizingOptions = []; host.frame = background.body.bounds
+        host.autoresizingMask = [.width, .height]; background.body.addSubview(host)
         workspace.onOpen = {FinderFileReveal.openDirectory($0)}
         workspace.onStatusChange = { [weak self] in
             guard let self,self.visible,let placement = self.placement else {return}
@@ -63,8 +59,8 @@ final class WorkspaceStatusPanel {
         guard visible || opening else {return}
         placement = (pet,screen,avoiding)
         guard opening || !workspace.hasPresentedDetails else {return}
-        let content = stack.fittingSize
-        let size = NSSize(width:min(ceil(content.width)+20,640,screen.width-16),height:ceil(content.height)+16)
+        let content = workspace.fittingSize
+        let size = NSSize(width:min(ceil(content.width)+48,640,screen.width-16),height:ceil(content.height)+16)
         let result = BubblePlacement.resolve(size:size,pet:pet,screen:screen,preferred:[.below,.above],previous:nil,avoiding:avoiding,allowsSideFallback:false)
         motion.keepsTopEdge = result.side == .below
         motion.resize(to:result.frame.size); motion.move(to:result.frame.origin)

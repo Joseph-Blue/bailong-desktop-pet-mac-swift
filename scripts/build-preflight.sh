@@ -70,21 +70,36 @@ bailong_check_output() {
     rm "$probe"
 }
 
-bailong_source_commit() {
+bailong_read_source() {
+    bailong_build_commit="" bailong_build_branch="" bailong_build_dirty=0
     [[ -e .git ]] || return 0
     # macOS 自带的 git 会在缺少开发工具时唤起安装窗口，安装询问交给后续预检。
     xcode-select -p >/dev/null 2>&1 || return 0
-    local commit
-    if commit="$(git rev-parse --verify --quiet HEAD)"; then
-        print -r -- "$commit"
-    fi
+    bailong_build_commit="$(git rev-parse --verify --quiet HEAD)" || return 0
+    bailong_build_branch="$(git branch --show-current)" || return 1
+    local changes
+    changes="$(git --no-optional-locks status --porcelain=v1 --untracked-files=normal)" || return 1
+    if [[ -n "$changes" ]]; then bailong_build_dirty=1; fi
 }
 
-bailong_build_plist_entry() {
-    local commit="$1" release_build="${2:-0}"
-    if (( release_build )); then
-        print -r -- '<key>BailongReleaseBuild</key><true/>'
-    elif [[ -n "$commit" ]]; then
-        print -r -- "<key>BailongLocalBuildCommit</key><string>$commit</string>"
+bailong_source_label() {
+    if (( bailong_release_build )); then print -r -- "正式版 Release"; return; fi
+    local -a fields=("本地构建")
+    if [[ -n "$bailong_build_branch" ]]; then fields+=("$bailong_build_branch"); fi
+    if [[ -n "$bailong_build_commit" ]]; then fields+=("${bailong_build_commit[1,8]}"); fi
+    if (( bailong_build_dirty )); then fields+=("含未提交改动"); fi
+    print -r -- "${(j: · :)fields}"
+}
+
+bailong_write_build_info() {
+    local plist="$1"
+    if (( bailong_release_build )); then
+        /usr/bin/plutil -insert BailongReleaseBuild -bool true "$plist"
+    elif [[ -n "$bailong_build_commit" ]]; then
+        /usr/bin/plutil -insert BailongLocalBuildCommit -string "$bailong_build_commit" "$plist" || return
+        if [[ -n "$bailong_build_branch" ]]; then
+            /usr/bin/plutil -insert BailongLocalBuildBranch -string "$bailong_build_branch" "$plist" || return
+        fi
+        if (( bailong_build_dirty )); then /usr/bin/plutil -insert BailongLocalBuildDirty -bool true "$plist"; fi
     fi
 }

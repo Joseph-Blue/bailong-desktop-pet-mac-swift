@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 final class WorkspaceFileTableRow:NSTableRowView {
     private var tracking:NSTrackingArea?
@@ -88,51 +88,28 @@ final class WorkspaceFileTable:NSTableView {
 final class WorkspaceFileRow:NSView {
     init(title:String,symbol:String,color:NSColor,detail:String,lines:FileEditSummary.Lines? = nil,countWidths:(added:CGFloat,removed:CGFloat)? = nil,directory:String? = nil,change:String? = nil) {
         super.init(frame:.zero)
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName:symbol,accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:13,weight:.semibold))
-        icon.contentTintColor = color; icon.imageScaling = .scaleProportionallyDown
-        let name = NSTextField(labelWithString:title); name.font = .systemFont(ofSize:12,weight:.semibold)
-        name.lineBreakMode = .byTruncatingMiddle; name.maximumNumberOfLines = 1
-        name.setContentHuggingPriority(.defaultLow,for:.horizontal)
-        name.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        let row = NSStackView(views:[icon,name]); row.spacing = 8; row.alignment = .centerY; row.distribution = .fill
-        if let directory,!directory.isEmpty {
-            let location = NSTextField(labelWithString:directory)
-            location.font = .systemFont(ofSize:11); location.textColor = .labelColor
-            location.lineBreakMode = .byTruncatingMiddle
-            location.setContentCompressionResistancePriority(.init(249),for:.horizontal)
-            location.setContentHuggingPriority(.defaultLow,for:.horizontal)
-            name.setContentCompressionResistancePriority(.defaultHigh,for:.horizontal)
-            row.addArrangedSubview(location)
-        }
-        if let change {
-            let status = NSTextField(labelWithString:change)
-            status.font = .systemFont(ofSize:11); status.textColor = color; status.alignment = .right
-            status.setContentCompressionResistancePriority(.required,for:.horizontal)
-            row.addArrangedSubview(status)
-        }
-        if let countWidths {
-            if let lines {
-                let counts = NSStackView(); counts.spacing = 8; counts.alignment = .firstBaseline
-                counts.widthAnchor.constraint(equalToConstant:countWidths.added+8+countWidths.removed).isActive = true
-                counts.setContentHuggingPriority(.required,for:.horizontal)
-                for (number,added,width) in [(lines.added,true,countWidths.added),(lines.removed,false,countWidths.removed)] {
-                    let count = NSTextField(labelWithString:""); count.font = Self.countFont; count.alignment = .right
-                    count.attributedStringValue = FileEditRendering.count(number,added:added,font:Self.countFont)
-                    count.widthAnchor.constraint(equalToConstant:width).isActive = true; counts.addArrangedSubview(count)
-                }
-                row.addArrangedSubview(counts)
-            } else {
-                let count = NSTextField(labelWithString:L10n.text(.workspace,"workspaceFileList.count")); count.font = Self.countFont; count.textColor = .secondaryLabelColor; count.alignment = .right
-                count.widthAnchor.constraint(equalToConstant:countWidths.added+8+countWidths.removed).isActive = true
-                row.addArrangedSubview(count)
+        let row = HStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 13,weight: .semibold)).foregroundStyle(Color(nsColor: color)).frame(width: 16)
+            Text(title).font(.system(size: 12,weight: .semibold)).lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            if let directory, !directory.isEmpty {
+                Text(directory).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
             }
-        }
-        addSubview(row); row.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant:16),icon.heightAnchor.constraint(equalToConstant:16),
-            row.leadingAnchor.constraint(equalTo:leadingAnchor,constant:4),row.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-6),row.centerYAnchor.constraint(equalTo:centerYAnchor)
-        ])
+            Spacer(minLength: 0)
+            if let change { Text(change).font(.system(size: 11)).foregroundStyle(Color(nsColor: color)).fixedSize() }
+            if let countWidths {
+                if let lines {
+                    Text(AttributedString(FileEditRendering.count(lines.added,added:true,font:Self.countFont)))
+                        .frame(width: countWidths.added,alignment: .trailing)
+                    Text(AttributedString(FileEditRendering.count(lines.removed,added:false,font:Self.countFont)))
+                        .frame(width: countWidths.removed,alignment: .trailing)
+                } else {
+                    Text(L10n.text(.workspace,"workspaceFileList.count")).font(.system(size:12,design:.monospaced))
+                        .foregroundStyle(.secondary).frame(width: countWidths.added+8+countWidths.removed,alignment:.trailing)
+                }
+            }
+        }.padding(.leading,4).padding(.trailing,6)
+        let host = NSHostingView(rootView: row)
+        host.sizingOptions = []; host.frame = bounds; host.autoresizingMask = [.width,.height]; addSubview(host)
         hoverHelp = detail; setAccessibilityLabel((change.map {$0+"，"} ?? "")+detail+(lines.map {L10n.format(.workspace,"workspaceFileList.text",String(describing:$0.added),String(describing:$0.removed))} ?? ""))
     }
     required init?(coder:NSCoder) {fatalError()}
@@ -182,14 +159,12 @@ final class TurnFileEditsDetails:NSViewController,NSTableViewDataSource,NSTableV
         let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
         scroll.drawsBackground = false; scroll.contentView.drawsBackground = false; scroll.verticalScrollElasticity = .allowed
         let button = table.makeDiffButton()
-        view = NSView(frame:NSRect(x:0,y:0,width:440,height:min(340,max(32,CGFloat(edits.count)*34))+44))
-        for child in [scroll,button] {child.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(child)}
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:8),scroll.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-8),
-            scroll.topAnchor.constraint(equalTo:view.topAnchor,constant:8),scroll.bottomAnchor.constraint(equalTo:button.topAnchor,constant:-4),
-            button.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-8),button.bottomAnchor.constraint(equalTo:view.bottomAnchor,constant:-8)
-        ])
-        preferredContentSize = view.frame.size
+        let height = min(340,max(32,CGFloat(edits.count)*34))
+        let host = NSHostingView(rootView: VStack(alignment: .trailing, spacing: 4) {
+            FlexibleNativeControl(view: scroll).frame(height: height)
+            NativeControl(view: button)
+        }.padding(8).frame(width: 440))
+        preferredContentSize = host.fittingSize; host.setFrameSize(preferredContentSize); view = host
     }
     func numberOfRows(in tableView:NSTableView) -> Int {edits.count}
     func tableView(_ tableView:NSTableView,rowViewForRow row:Int) -> NSTableRowView? {WorkspaceFileTableRow()}

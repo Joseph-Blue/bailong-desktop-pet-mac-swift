@@ -1,317 +1,221 @@
-import AppKit
+import SwiftUI
 
+/// The scroll document keeps its identity while the token disclosure or a price period changes.
 final class QuotaBubbleBody: NSView {
-    override var isFlipped: Bool {true}
+    override var isFlipped: Bool { true }
+    let requiredContentWidth: CGFloat
     private let overview: QuotaOverview
     private let preferences: PetPreferences
-    private let scale: CGFloat
-    private let fontScale: CGFloat
-    private let resetFont: NSFont
-    private let resetTab: CGFloat
-    let requiredContentWidth: CGFloat
-    private let cachedAt: Date?
-    private let failed: Bool
-    private let retry: (() -> Void)?
-    private static let resetTextColor = NSColor(name:nil) {$0.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua ? .white : .black}
+    private let scale: CGFloat, fontScale: CGFloat, resetTab: CGFloat
+    private let cachedAt: Date?, failed: Bool, retry: (() -> Void)?
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    private var width: CGFloat = 0
+    private var priceChange: Timer?
+    private var observer: NSObjectProtocol?
+    private weak var usageDetail: SelectableRichText?
+    var onLayoutChange: ((CGFloat, NSRect?) -> Void)?
 
-    private var rowWidth: CGFloat = 0
-    private var y: CGFloat = 0
-    private var usageTail: NSRect?
-    private var loadingTimer: Timer?
-    private weak var loadingAmount: NSTextField?
-    private var loadingPhase = 0
-    private var pricingTimer: Timer?
-    private weak var pricingCountdown: NSTextField?
-    private var pricingTarget: Date?
-    var onLayoutChange: ((_ height:CGFloat, _ reveal:NSRect?) -> Void)?
-
-    init(_ overview:QuotaOverview, scale:CGFloat, preferences:PetPreferences, cachedAt:Date?, failed:Bool, retry:(() -> Void)?) {
-        self.overview = overview; self.scale = scale; self.preferences = preferences
-        self.cachedAt = cachedAt; self.failed = failed; self.retry = retry
-        let fontScale = scale*preferences.number("messageFontSize")/13
-        self.fontScale = fontScale
-        let resetFont = NSFont.monospacedDigitSystemFont(ofSize:12.5*fontScale,weight:.medium)
-        self.resetFont = resetFont
-        let resetDates = overview.rows.compactMap(\.resetsAt)
-        let now = Date()
-        resetTab = ceil(resetDates.map {(QuotaPresentation.resetDateText($0) as NSString).size(withAttributes:[.font:resetFont]).width}.max() ?? 0)+16*fontScale
-        let resetTail = ceil(resetDates.map {(QuotaPresentation.countdown(until:$0,now:now) as NSString).size(withAttributes:[.font:resetFont]).width}.max() ?? 0)
-        requiredContentWidth = resetDates.isEmpty ? 0 : resetTab+resetTail+8
-        super.init(frame:.zero)
-        autoresizesSubviews = false
-    }
-    required init?(coder:NSCoder) {fatalError()}
-
-    func arrange(width:CGFloat, now:Date = Date()) -> CGFloat {
-        stopTimers()
-        subviews.forEach {$0.removeFromSuperview()}
-        rowWidth = width; y = 0; usageTail = nil
-        if let provider = overview.apiProvider {
-            addProviderHeading(provider,font:.systemFont(ofSize:13*fontScale,weight:.semibold))
-        } else {
-            addText(overview.subscriptionHeading,font:.systemFont(ofSize:13*fontScale,weight:.semibold))
+    init(_ overview: QuotaOverview, scale: CGFloat, preferences: PetPreferences, cachedAt: Date?, failed: Bool, retry: (() -> Void)?) {
+        self.overview = overview
+        self.scale = scale
+        self.preferences = preferences
+        self.cachedAt = cachedAt
+        self.failed = failed
+        self.retry = retry
+        fontScale = scale * preferences.number("messageFontSize") / 13
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12.5 * fontScale, weight: .medium)
+        let dates = overview.rows.compactMap(\.resetsAt)
+        func widest(_ text: (Date) -> String) -> CGFloat {
+            ceil(dates.map { (text($0) as NSString).size(withAttributes: [.font:font]).width }.max() ?? 0)
         }
-        if let cachedAt {
-            addText(L10n.text(.usage,"quotaBubbleBody.arrange.text")+cachedAt.formatted(date:.omitted,time:.standard),font:.systemFont(ofSize:11*fontScale))
-        }
-        y += 12*scale
-        let rows = overview.displayRows(at:now)
-        for (index,row) in rows.enumerated() {
-            if index > 0 && row.startsSection {
-                let line = NSBox(frame:NSRect(x:0,y:y,width:width,height:1))
-                line.boxType = .separator; addSubview(line); y += 12*scale
-            }
-            if let usage = row.usage {
-                addUsage(usage)
-            } else {
-                addQuotaRow(row,now:now)
-                let compact = overview.showsDeepSeekPricing && index+1 < rows.count && !rows[index+1].startsSection
-                y += (compact ? 4 : 12)*scale
-            }
-        }
-        if let notice = overview.notice {addText(notice,font:.systemFont(ofSize:11*fontScale,weight:.medium))}
-        addActions()
-        refreshLoadingAppearance()
-        schedulePricingRefresh(from:now)
-        return y
-    }
-
-    private func addText(_ value: String, font: NSFont, color: NSColor = .labelColor) {
-        let text = label(value); text.font = font; text.textColor = color
-        let height = max(font.pointSize+5,(value as NSString).boundingRect(with:NSSize(width:rowWidth,height:10000),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:font]).height.rounded(.up)+3)
-        text.frame = NSRect(x:0,y:y,width:rowWidth,height:height); addSubview(text); y += height
-    }
-
-    private func addProviderHeading(_ provider:APIProviderIdentity,font:NSFont) {
-        let iconSide = 18*scale
-        let icon = AppIcons.apiProvider(provider.catalogID)
-        let height = max(font.pointSize+8,iconSide)
-        let row = NSStackView()
-        row.orientation = .horizontal; row.alignment = .centerY; row.distribution = .fill
-        row.spacing = 6*scale
-        if let icon {
-            let image = NSImageView()
-            image.image = icon; image.imageScaling = .scaleProportionallyDown
-            image.contentTintColor = .labelColor
-            image.widthAnchor.constraint(equalToConstant:iconSide).isActive = true
-            image.heightAnchor.constraint(equalToConstant:iconSide).isActive = true
-            row.addArrangedSubview(image)
-        }
-        let text = label(provider.heading)
-        text.font = font; text.textColor = .labelColor
-        text.maximumNumberOfLines = 1; text.usesSingleLineMode = true; text.lineBreakMode = .byTruncatingTail
-        text.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        row.addArrangedSubview(text)
-        row.frame = NSRect(x:0,y:y,width:rowWidth,height:height)
-        addSubview(row); y += height
-    }
-
-    private func addReset(_ date: Date, now:Date) {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = [NSTextTab(textAlignment:.left,location:resetTab)]
-        let line = QuotaPresentation.resetDateText(date)+"\t"+QuotaPresentation.countdown(until:date,now:now)
-        let view = SelectableRichText(frame:.zero)
-        view.textContainer?.lineFragmentPadding = 2
-        view.font = resetFont
-        view.attributedStringValue = NSAttributedString(string:line,attributes:[.font:resetFont,.foregroundColor:Self.resetTextColor,.paragraphStyle:paragraph])
-        let height = max(ceil(resetFont.pointSize+5),view.height(for:rowWidth))
-        view.frame = NSRect(x:0,y:y,width:rowWidth,height:height)
-        addSubview(view); y += height
-    }
-
-    private func addUsage(_ usage:TokenUsage) {
-        let expanded = preferences.bool(PetPreferences.tokenDetailsKey)
-        let usageView = QuotaTokenUsageView(usage:usage,expanded:expanded,scale:scale,fontScale:fontScale,
-                                            headingText:overview.usageHeading,format:preferences.tokenCountFormat)
-        let height = usageView.arrange(width:rowWidth)
-        usageView.frame.origin.y = y; addSubview(usageView)
-        let lastLineHeight = 24*fontScale
-        usageTail = NSRect(x:0,y:max(0,usageView.frame.maxY-lastLineHeight),width:1,height:lastLineHeight)
-        y += height+12*scale
-        usageView.onToggle = { [weak self,weak usageView] in
-            self?.preferences.set(!expanded,for:PetPreferences.tokenDetailsKey,from:usageView)
-        }
-        usageView.onExpansionChange = { [weak self] reveal in
-            guard let self, self.onLayoutChange != nil else {return}
-            DisclosureMotion.update(in:self,animatesLayout:false) {
-                self.refreshLayout(at:Date(), revealUsage:reveal)
-            }
+        resetTab = widest(QuotaPresentation.resetDateText) + 16 * fontScale
+        requiredContentWidth = dates.isEmpty ? 0 : resetTab + widest { QuotaPresentation.countdown(until: $0, now: Date()) } + 8
+        super.init(frame: .zero)
+        addSubview(host)
+        observer = NotificationCenter.default.addObserver(forName: PetPreferences.didChange, object: preferences, queue: .main) { [weak self] note in
+            guard let self, let keys = note.userInfo?["keys"] as? [String],
+                  keys.contains(PetPreferences.tokenDetailsKey) || keys.contains(TokenCountFormat.key) else { return }
+            refresh(reveal: keys.contains(PetPreferences.tokenDetailsKey) && preferences.bool(PetPreferences.tokenDetailsKey) && note.userInfo?["sender"] as AnyObject? === self)
         }
     }
+    required init?(coder: NSCoder) { fatalError() }
 
-    private func addQuotaRow(_ row:QuotaRow, now:Date) {
-        let width = rowWidth
-        let amountFont = NSFont.monospacedDigitSystemFont(ofSize:13*fontScale,weight:.semibold)
-        let headingFont = NSFont.systemFont(ofSize:row.subtitle == nil ? amountFont.pointSize : 12*fontScale,weight:.medium)
-        // 使用单行原生标签的 fittingSize，包含文字单元格内边距；
-        // 只按 NSString 字宽分配空间会让“剩余 55%”换行并被固定行高裁掉。
-        let heading = NSTextField(labelWithString:row.title); heading.font = headingFont; heading.textColor = .labelColor
-        if let subtitle = row.subtitle {
-            heading.usesSingleLineMode = false; heading.maximumNumberOfLines = 0; heading.lineBreakMode = .byWordWrapping
-            let title = NSMutableAttributedString(string:row.title+"\n",attributes:[.font:headingFont,.foregroundColor:NSColor.labelColor])
-            title.append(NSAttributedString(string:subtitle,attributes:[.font:NSFont.systemFont(ofSize:11*fontScale),.foregroundColor:NSColor.labelColor]))
-            heading.attributedStringValue = title
+    func arrange(width: CGFloat, now: Date = Date()) -> CGFloat {
+        self.width = width
+        let page = QuotaPage(overview: overview, cachedAt: cachedAt, failed: failed, retry: retry, now: now,
+                             scale: scale, fontScale: fontScale, width: width, resetTab: resetTab,
+                             expanded: preferences.bool(PetPreferences.tokenDetailsKey), format: preferences.tokenCountFormat,
+                             toggle: { [weak self] in
+                                 guard let self else { return }
+                                 preferences.set(!preferences.bool(PetPreferences.tokenDetailsKey), for: PetPreferences.tokenDetailsKey, from: self)
+                             }, detailMounted: { [weak self] in self?.usageDetail = $0 })
+        host.rootView = AnyView(page.frame(width: width, alignment: .leading).fixedSize(horizontal: false, vertical: true).modifier(PetAccentTint()))
+        let height = ceil(host.fittingSize.height)
+        host.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        priceChange?.invalidate()
+        if overview.showsDeepSeekPricing, let date = DeepSeekPricing.nextDisplayChange(at: now) {
+            let timer = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in self?.refresh() }
+            priceChange = timer
+            RunLoop.main.add(timer, forMode: .common)
         }
-        let amount = NSTextField(labelWithString:row.value); amount.font = amountFont; amount.alignment = .right
-        if let target = row.countdownTarget {pricingCountdown = amount; pricingTarget = target}
-        let quotaColor: NSColor? = row.remaining.flatMap {$0 <= 5 ? .systemRed : $0 <= 10 ? .systemOrange : nil}
-        amount.textColor = row.tone == .positive ? StatusTextColor.green : row.tone == .negative ? StatusTextColor.red
-            : row.remaining.map {$0 <= 5 ? StatusTextColor.red : $0 <= 10 ? StatusTextColor.orange : .labelColor} ?? .labelColor
-        if row.loading {loadingAmount = amount; renderLoading(); amount.setAccessibilityLabel(L10n.text(.usage,"quotaBubbleBody.addQuotaRow.text"))}
-        for field in [heading,amount] where field !== heading || row.subtitle == nil {
-            field.maximumNumberOfLines = 1; field.usesSingleLineMode = true
-            field.lineBreakMode = .byTruncatingTail
-        }
-        let gap = 12*scale
-        let headingMinimum = min(heading.fittingSize.width,96*scale)
-        let amountWidth = min(amount.fittingSize.width.rounded(.up),width-headingMinimum-gap)
-        let rowHeight = max(22*scale,max(heading.fittingSize.height,amount.fittingSize.height).rounded(.up))
-        if overview.showsDeepSeekPricing {
-            let headingWidth = floor(max(1,width-gap)*0.42)
-            let valueWidth = max(1,width-gap-headingWidth)
-            for field in [heading,amount] {
-                field.usesSingleLineMode = false; field.maximumNumberOfLines = 0; field.lineBreakMode = .byWordWrapping
-                field.cell?.wraps = true; field.cell?.isScrollable = false
-            }
-            let height = max(rowHeight,max(
-                heading.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:headingWidth,height:10000)).height,
-                amount.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:valueWidth,height:10000)).height).rounded(.up))
-            heading.frame = NSRect(x:0,y:y,width:headingWidth,height:height)
-            amount.frame = NSRect(x:headingWidth+gap,y:y,width:valueWidth,height:height); y += height
-        } else if row.wrapsValue,amount.fittingSize.width+heading.fittingSize.width+gap > width {
-            heading.frame = NSRect(x:0,y:y,width:width,height:rowHeight); y += rowHeight
-            amount.usesSingleLineMode = false; amount.maximumNumberOfLines = 0; amount.lineBreakMode = .byWordWrapping
-            let height = max(rowHeight,amount.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:width,height:10000)).height.rounded(.up))
-            amount.frame = NSRect(x:0,y:y,width:width,height:height); y += height
-        } else {
-            heading.frame = NSRect(x:0,y:y,width:width-amountWidth-gap,height:rowHeight)
-            amount.frame = NSRect(x:width-amountWidth,y:y,width:amountWidth,height:rowHeight); y += rowHeight
-        }
-        addSubview(heading); addSubview(amount)
-        if let amount = row.remaining {
-            y += 4*scale
-            let bar = AccentProgressIndicator(frame:NSRect(x:0,y:y,width:width,height:9*scale))
-            bar.progressColor = quotaColor
-            bar.style = .bar; bar.isIndeterminate = false; bar.minValue = 0; bar.maxValue = 100; bar.doubleValue = amount
-            addSubview(bar); y += 16*scale
-        }
-        if let resetDate = row.resetsAt {
-            addReset(resetDate,now:now)
-            if row.detail != nil {y += 4*scale}
-        }
-        if let detail = row.detail {addText(detail,font:.systemFont(ofSize:11*fontScale))}
-        if let footnote = row.footnote {
-            y += 4*scale
-            addText(footnote,font:.systemFont(ofSize:11*fontScale))
-        }
-        if row.retry,let retry {
-            let button = ActionButton(L10n.text(.usage,"quotaBubbleBody.addQuotaRow.button"),retry); button.bezelStyle = .inline
-            button.font = .systemFont(ofSize:12*fontScale)
-            button.frame = NSRect(x:0,y:y,width:60*scale,height:26*scale)
-            addSubview(button); y += button.frame.height
-        }
+        return height
     }
-
-    private func addActions() {
-        let width = rowWidth
-        let actionFont = NSFont.systemFont(ofSize:12*fontScale,weight:.medium)
-        let actionSymbol = NSImage.SymbolConfiguration(pointSize:11*fontScale,weight:.semibold)
-        let management:SubscriptionManagementButton? = overview.apiProvider == nil
-            ? SubscriptionManagementButton(management:overview.management,font:actionFont) : nil
-        management?.symbolConfiguration = actionSymbol
-        let providerPage:ActionButton? = overview.apiProvider.flatMap {provider in
-            guard let address = provider.pageURL,let url = URL(string:address) else {return nil}
-            let button = ActionButton(L10n.text(.usage,"quotaBubbleBody.addActions.button")) {NSWorkspace.shared.open(url)}
-            button.font = actionFont
-            button.image = NSImage(systemSymbolName:"arrow.up.right.square",accessibilityDescription:nil)?
-                .withSymbolConfiguration(actionSymbol)
-            button.imagePosition = .imageLeading
-            button.setAccessibilityLabel(L10n.text(.usage,"quotaBubbleBody.addActions.button"))
-            return button
-        }
-        let refresh = retry.map {ActionButton(failed ? L10n.text(.usage,"quotaBubbleBody.addQuotaRow.button") : L10n.text(.usage,"quotaBubbleBody.addActions.button.2"),$0)}
-        if let refresh {
-            refresh.font = actionFont
-            refresh.image = NSImage(systemSymbolName:"arrow.clockwise",accessibilityDescription:nil)?
-                .withSymbolConfiguration(actionSymbol)
-            refresh.imagePosition = .imageLeading
-            refresh.keepsAccentWhenInactive = true
-            refresh.emphasize()
-        }
-        let leading:NSView? = providerPage ?? management
-        let leadingSize = leading?.intrinsicContentSize ?? .zero, refreshSize = refresh?.intrinsicContentSize ?? .zero
-        let actionHeight = max(26*scale,leadingSize.height,refreshSize.height)
-        let refreshWidth = min(width,refreshSize.width)
-        let leadingWidth = max(0,min(leadingSize.width,width-refreshWidth-8*scale))
-        if let leading {
-            leading.frame = NSRect(x:0,y:y,width:leadingWidth,height:actionHeight)
-            addSubview(leading)
-        }
-        if let refresh {
-            refresh.frame = NSRect(x:width-refreshWidth,y:y,width:refreshWidth,height:actionHeight)
-            addSubview(refresh)
-        }
-        y += actionHeight+4*scale
+    private func refresh(reveal: Bool = false) {
+        guard width > 0 else { return }
+        let height = arrange(width: width)
+        host.layoutSubtreeIfNeeded()
+        let tail = reveal ? usageDetail.map { field in
+            let rect = convert(field.bounds, from: field)
+            return NSRect(x: 0, y: max(0, rect.maxY - 20 * scale), width: 1, height: 20 * scale)
+        } : nil
+        onLayoutChange?(height, tail)
     }
-
-    private func stopLoading() {
-        loadingTimer?.invalidate(); loadingTimer = nil; loadingAmount = nil; loadingPhase = 0
-    }
-    private func renderLoading() {
-        guard let field = loadingAmount else {return}
-        let font = field.font ?? .systemFont(ofSize:13)
-        let value = NSMutableAttributedString(attributedString:InlineStatusLayout.braille(InlineStatusLayout.brailleFrames[loadingPhase],font:font,color:AppAccent.foregroundColor))
-        value.append(NSAttributedString(string:L10n.text(.usage,"quotaBubbleBody.renderLoading.text"),attributes:[.font:font,.foregroundColor:NSColor.labelColor]))
-        let paragraph = NSMutableParagraphStyle(); paragraph.alignment = .right
-        value.addAttribute(.paragraphStyle,value:paragraph,range:NSRange(location:0,length:value.length))
-        field.attributedStringValue = value
-    }
-    func refreshLoadingAppearance() {
-        guard loadingAmount != nil else {return}
-        if !ProgressTextEffects.enabled {
-            loadingTimer?.invalidate(); loadingTimer = nil; loadingPhase = 0
-        }
-        renderLoading()
-        guard ProgressTextEffects.enabled,loadingTimer == nil else {return}
-        let timer = Timer(timeInterval:0.1,repeats:true) { [weak self] _ in
-            guard let self else {return}
-            self.loadingPhase = (self.loadingPhase+1) % InlineStatusLayout.brailleFrames.count
-            self.renderLoading()
-        }
-        loadingTimer = timer; RunLoop.main.add(timer,forMode:.common)
-    }
-
-    private func refreshLayout(at date:Date, revealUsage:Bool = false) {
-        let height = arrange(width:rowWidth, now:date)
-        onLayoutChange?(height,revealUsage ? usageTail : nil)
-    }
-
-    private func schedulePricingRefresh(from now:Date) {
-        guard overview.showsDeepSeekPricing, let change = DeepSeekPricing.nextDisplayChange(at:now) else {return}
-        let ticks = pricingTarget != nil
-        let firstFire = ticks ? Date(timeIntervalSince1970:floor(now.timeIntervalSince1970)+1) : change
-        let timer = Timer(fire:firstFire, interval:ticks ? 1 : 0, repeats:ticks) { [weak self] _ in
-            guard let self else {return}
-            let current = Date()
-            if current >= change || current < now {
-                self.refreshLayout(at:current)
-            } else if let target = self.pricingTarget {
-                self.pricingCountdown?.stringValue = DeepSeekPricing.countdown(until:target,now:current)
-            }
-        }
-        pricingTimer = timer; RunLoop.main.add(timer,forMode:.common)
-    }
-
-    private func stopTimers() {
-        stopLoading()
-        pricingTimer?.invalidate(); pricingTimer = nil
-        pricingTarget = nil; pricingCountdown = nil
-    }
-
+    func refreshLoadingAppearance() { if overview.rows.contains(where: \.loading) { refresh() } }
     func stop() {
-        stopTimers()
+        priceChange?.invalidate()
+        priceChange = nil
+        if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
         onLayoutChange = nil
+        host.rootView = AnyView(EmptyView())
     }
+    deinit { priceChange?.invalidate(); if let observer { NotificationCenter.default.removeObserver(observer) } }
+}
 
-    deinit {stopTimers()}
+struct SelectableTextBlock: NSViewRepresentable {
+    let value: NSAttributedString
+    var mounted: (SelectableRichText) -> Void = { _ in }
+    func makeNSView(context: Context) -> SelectableRichText {
+        let view = SelectableRichText(frame: .zero)
+        view.textContainer?.lineFragmentPadding = 0
+        mounted(view)
+        return view
+    }
+    func updateNSView(_ view: SelectableRichText, context: Context) {
+        if !view.attributedStringValue.isEqual(to: value) { view.attributedStringValue = value }
+        mounted(view)
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SelectableRichText, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: nsView.height(for: width))
+    }
+}
+
+private struct QuotaPage: View {
+    let overview: QuotaOverview, cachedAt: Date?, failed: Bool, retry: (() -> Void)?, now: Date
+    let scale: CGFloat, fontScale: CGFloat, width: CGFloat, resetTab: CGFloat
+    let expanded: Bool, format: TokenCountFormat, toggle: () -> Void, detailMounted: (SelectableRichText) -> Void
+
+    var body: some View {
+        let rows = overview.displayRows(at: now)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6 * scale) {
+                if let provider = overview.apiProvider, let icon = AppIcons.apiProvider(provider.catalogID) {
+                    Image(nsImage: icon).resizable().scaledToFit().frame(width: 18 * scale, height: 18 * scale)
+                }
+                Text(overview.subscriptionHeading).font(.system(size: 13 * fontScale, weight: .semibold))
+            }
+            if let cachedAt { Text(L10n.text(.usage,"quotaBubbleBody.arrange.text") + cachedAt.formatted(date: .omitted, time: .standard)) }
+            Color.clear.frame(height: 10 * scale)
+            ForEach(rows.indices, id: \.self) { index in
+                let row = rows[index]
+                if index > 0 && row.startsSection { Divider().padding(.bottom, 10 * scale) }
+                Group {
+                    if let usage = row.usage { usageRow(usage) }
+                    else { quotaRow(row) }
+                }.padding(.bottom, (overview.showsDeepSeekPricing && index+1 < rows.count && !rows[index+1].startsSection ? 4 : 12) * scale)
+            }
+            if let notice = overview.notice { Text(notice).padding(.bottom, 4 * scale) }
+            actions
+        }.font(.system(size: 11 * fontScale)).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    @ViewBuilder private func amount(_ row: QuotaRow) -> some View {
+        Group {
+            if row.loading {
+                TimelineView(.animation(minimumInterval: 0.1, paused: !ProgressTextEffects.enabled)) { context in
+                    let frames = InlineStatusLayout.brailleFrames
+                    let phase = ProgressTextEffects.enabled ? Int(context.date.timeIntervalSinceReferenceDate * 10) % frames.count : 0
+                    (Text(frames[phase]).foregroundColor(Color(nsColor: AppAccent.foregroundColor)) + Text(L10n.text(.usage,"quotaBubbleBody.renderLoading.text")))
+                }.accessibilityLabel(L10n.text(.usage,"quotaBubbleBody.addQuotaRow.text"))
+            } else if let target = row.countdownTarget {
+                TimelineView(.periodic(from: now, by: 1)) { Text(DeepSeekPricing.countdown(until: target, now: $0.date)) }
+            } else { Text(row.value) }
+        }.font(.system(size: 13 * fontScale, weight: .semibold)).monospacedDigit()
+            .foregroundStyle(Color(nsColor: row.tone == .positive ? StatusTextColor.green : row.tone == .negative || (row.remaining ?? 100) <= 5 ? StatusTextColor.red : (row.remaining ?? 100) <= 10 ? StatusTextColor.orange : .labelColor))
+    }
+    private func quotaRow(_ row: QuotaRow) -> some View {
+        let heading = VStack(alignment: .leading, spacing: 1) {
+            Text(row.title).font(.system(size: (row.subtitle == nil ? 13 : 12) * fontScale, weight: .medium))
+            if let subtitle = row.subtitle { Text(subtitle) }
+        }
+        return VStack(alignment: .leading, spacing: 4 * scale) {
+            if overview.showsDeepSeekPricing {
+                HStack(alignment: .firstTextBaseline, spacing: 12 * scale) {
+                    heading.frame(width: max(1,width-12*scale)*0.42, alignment: .leading)
+                    amount(row).frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack { heading; Spacer(minLength: 8 * scale); amount(row).fixedSize() }
+                    if row.wrapsValue { VStack(alignment: .leading) { heading; amount(row) } }
+                }
+            }
+            if let percent = row.remaining {
+                ProgressView(value: percent, total: 100).tint(percent <= 5 ? .red : percent <= 10 ? .orange : Color(nsColor: AppAccent.color))
+            }
+            if let reset = row.resetsAt {
+                SelectableTextBlock(value: resetText(reset))
+            }
+            if let detail = row.detail { Text(detail) }
+            if let note = row.footnote { Text(note) }
+            if row.retry, let retry { Button(L10n.text(.usage,"quotaBubbleBody.addQuotaRow.button"), action: retry).buttonStyle(.link) }
+        }
+    }
+    private func resetText(_ reset: Date) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.tabStops = [NSTextTab(textAlignment: .left, location: resetTab)]
+        return NSAttributedString(string: QuotaPresentation.resetDateText(reset) + "\t" + QuotaPresentation.countdown(until: reset, now: now),
+            attributes: [.font:NSFont.monospacedDigitSystemFont(ofSize: 12.5 * fontScale, weight: .medium), .foregroundColor:NSColor.labelColor, .paragraphStyle:paragraph])
+    }
+    private func usageRow(_ usage: TokenUsage) -> some View {
+        let heading = VStack(alignment: .leading) {
+            Text(overview.usageHeading).font(.system(size: 12 * fontScale, weight: .medium))
+            Text(L10n.text(.usage,"tokenUsageView.source"))
+        }
+        let disclosure = Button(action: toggle) {
+            HStack { Text(TokenUsage.amount(usage.total, format: format)).monospacedDigit(); Image(systemName: expanded ? "chevron.down" : "chevron.right") }
+        }.buttonStyle(.plain).accessibilityLabel(overview.usageHeading + L10n.text(.usage,"tokenUsageView.text"))
+        return VStack(alignment: .leading, spacing: 8 * scale) {
+            ViewThatFits(in: .horizontal) {
+                HStack { heading; Spacer(); disclosure }
+                VStack(alignment: .leading) { heading; disclosure }
+            }
+            if expanded {
+                SelectableTextBlock(value: TokenUsageDetailText.render(usage, format: format, font: .monospacedDigitSystemFont(ofSize: 12 * fontScale, weight: .regular), color: .labelColor, scale: scale).text, mounted: detailMounted)
+            }
+        }
+    }
+    private var actions: some View {
+        HStack {
+            if let provider = overview.apiProvider {
+                if let address = provider.pageURL, let url = URL(string: address) {
+                    Link(destination: url) { Label(L10n.text(.usage,"quotaBubbleBody.addActions.button"), systemImage: "arrow.up.right.square") }
+                }
+            } else {
+                Menu(overview.management.title) {
+                    ForEach(overview.management.destinations, id: \.1) { title, address in
+                        Button(title) { if let url = URL(string: address) { NSWorkspace.shared.open(url) } }
+                    }
+                    if overview.management == .personal || overview.management == .organization {
+                        Divider()
+                        Link(L10n.text(.usage,"subscriptionManagement.add.text"), destination: URL(string:"https://chatgpt.com/profile")!)
+                    }
+                }.fixedSize()
+            }
+            Spacer(minLength: 6)
+            if let retry {
+                Button(action: retry) { Label(L10n.text(.usage,failed ? "quotaBubbleBody.addQuotaRow.button" : "quotaBubbleBody.addActions.button.2"), systemImage: "arrow.clockwise") }
+                    .buttonStyle(.borderedProminent)
+            }
+        }.padding(.vertical, 4 * scale)
+    }
 }

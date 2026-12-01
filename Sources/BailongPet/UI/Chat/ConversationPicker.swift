@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 final class ConversationPicker:NSButton {
     var conversations:() -> [Conversation] = {[]}
@@ -76,7 +76,10 @@ private final class ConversationSearchPanel:ContentCursorPanel {
     override var canBecomeMain:Bool {false}
     override func cancelOperation(_ sender:Any?) {onCancel()}
     override func performKeyEquivalent(with event:NSEvent) -> Bool {
-        if event.keyCode == 53,(firstResponder as? NSTextView)?.hasMarkedText() != true {onCancel(); return true}
+        if event.keyCode == 53, (firstResponder as? NSTextView)?.hasMarkedText() != true {
+            if !content.clearSearch() { onCancel() }
+            return true
+        }
         return super.performKeyEquivalent(with:event)
     }
 
@@ -155,47 +158,88 @@ private final class ConversationSearchPanel:ContentCursorPanel {
     }
 }
 
-private final class ConversationPickerContent:NSViewController,NSTableViewDataSource,NSTableViewDelegate {
-    let search = NSSearchField()
-    private let table = NSTableView(), empty = label(L10n.text(.conversation,"conversationPicker.table"))
-    private let conversations:[Conversation]
-    private var filtered = [Conversation]()
-    var onSelect:(String) -> Void = {_ in}
-    init(conversations:[Conversation]) {self.conversations = conversations; filtered = conversations; super.init(nibName:nil,bundle:nil)}
-    required init?(coder:NSCoder) {fatalError()}
-    override func loadView() {
-        view = NSView(frame:NSRect(x:0,y:0,width:400,height:320))
-        search.focusRingType = .none
-        search.placeholderString = L10n.text(.conversation,"conversationPicker.loadView.text"); search.target = self; search.action = #selector(filter)
-        search.sendsSearchStringImmediately = true
-        let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        scroll.verticalScrollElasticity = .allowed
-        let column = NSTableColumn(identifier:.init("conversation")); table.addTableColumn(column); table.headerView = nil
-        table.delegate = self; table.dataSource = self; table.target = self; table.action = #selector(selectRow)
-        table.rowHeight = 82; table.style = .plain; table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        scroll.documentView = table; empty.textColor = .secondaryLabelColor; empty.isHidden = !filtered.isEmpty
-        for child in [search,scroll,empty] {view.addSubview(child); child.translatesAutoresizingMaskIntoConstraints = false}
+private final class ConversationPickerState: ObservableObject {
+    @Published var query = ""
+}
+
+private struct PickerSearch: NSViewRepresentable {
+    let field: NSSearchField
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.focusRingType = .none
+        container.addSubview(field)
         NSLayoutConstraint.activate([
-            search.topAnchor.constraint(equalTo:view.topAnchor,constant:12),search.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:12),search.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-12),
-            scroll.topAnchor.constraint(equalTo:search.bottomAnchor,constant:8),scroll.leadingAnchor.constraint(equalTo:view.leadingAnchor),scroll.trailingAnchor.constraint(equalTo:view.trailingAnchor),scroll.bottomAnchor.constraint(equalTo:view.bottomAnchor),
-            empty.centerXAnchor.constraint(equalTo:scroll.centerXAnchor),empty.topAnchor.constraint(equalTo:scroll.topAnchor,constant:16)
+            field.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            field.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            field.topAnchor.constraint(equalTo: container.topAnchor),
+            field.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         ])
-        TextInputFocusRing(surface:search,input:search,in:view)
+        TextInputFocusRing(surface: field, input: field, in: container)
+        return container
     }
-    @objc private func filter() {
-        let query = search.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
-        filtered = query.isEmpty ? conversations : conversations.filter {($0.title+" "+$0.cwd).localizedStandardContains(query)}
-        table.reloadData(); empty.isHidden = !filtered.isEmpty
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+private struct ConversationPickerView: View {
+    let rows: [ConversationListRow]
+    let search: NSSearchField
+    @ObservedObject var state: ConversationPickerState
+    let select: (String) -> Void
+
+    var body: some View {
+        let query = state.query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty ? rows : rows.filter {
+            ($0.title + " " + ($0.snippet ?? "")).localizedStandardContains(query)
+        }
+        VStack(spacing: 8) {
+            PickerSearch(field: search).frame(height: 24).padding(.horizontal, 12).padding(.top, 12)
+            if filtered.isEmpty {
+                Text(L10n.text(.conversation, "conversationPicker.table")).foregroundStyle(.secondary).padding(.top, 12)
+                Spacer()
+            } else {
+                List(selection: Binding<String?>(get: { nil }, set: { if let key = $0 { select(key) } })) {
+                    ForEach(filtered) { row in
+                        ConversationRowLabel(row: row, query: query).tag(row.id)
+                    }
+                }.listStyle(.plain).scrollContentBackground(.hidden)
+            }
+        }.modifier(PetAccentTint())
     }
-    @objc private func selectRow() {
-        guard filtered.indices.contains(table.selectedRow) else {return}
-        onSelect(filtered[table.selectedRow].key)
+}
+
+private final class ConversationPickerContent: NSViewController, NSSearchFieldDelegate {
+    let search = NSSearchField()
+    private let state = ConversationPickerState()
+    private let rows: [ConversationListRow]
+    var onSelect: (String) -> Void = { _ in }
+
+    init(conversations: [Conversation]) {
+        rows = conversations.map { conversation in
+            let active = conversation.turns.last.map { activeStatuses.contains($0.status) } ?? false
+            let status = active ? L10n.text(.conversation, "conversationPicker.tableView.text") : ""
+            return ConversationListRow(conversation, snippet: status + conversation.cwd)
+        }
+        super.init(nibName: nil, bundle: nil)
     }
-    func numberOfRows(in tableView:NSTableView) -> Int {filtered.count}
-    func tableView(_ tableView:NSTableView,rowViewForRow row:Int) -> NSTableRowView? {AccentSelectionRow()}
-    func tableView(_ tableView:NSTableView,viewFor tableColumn:NSTableColumn?,row:Int) -> NSView? {
-        let conversation = filtered[row]
-        let active = conversation.turns.last.map {activeStatuses.contains($0.status)} ?? false
-        return HistoryConversationCell(title:conversation.title,external:conversation.external,snippet:(active ? L10n.text(.conversation,"conversationPicker.tableView.text") : "")+conversation.cwd)
+    required init?(coder: NSCoder) { fatalError() }
+    override func loadView() {
+        search.placeholderString = L10n.text(.conversation, "conversationPicker.loadView.text")
+        search.sendsSearchStringImmediately = true
+        search.delegate = self
+        let host = NSHostingView(rootView: ConversationPickerView(rows: rows, search: search, state: state,
+                                                                   select: { [weak self] in self?.onSelect($0) }))
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 320)
+        view = host
+    }
+    func controlTextDidChange(_ note: Notification) {
+        if (search.currentEditor() as? NSTextView)?.hasMarkedText() != true { state.query = search.stringValue }
+    }
+    func clearSearch() -> Bool {
+        guard !search.stringValue.isEmpty else { return false }
+        search.stringValue = ""
+        state.query = ""
+        return true
     }
 }

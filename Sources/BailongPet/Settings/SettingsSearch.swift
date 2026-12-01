@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 final class SettingsWindow: NSWindow {
     private var restoredFrame:NSRect?
@@ -136,83 +136,75 @@ struct SettingsSearchEntry {
     }
 }
 
-private final class SettingsSearchTable: NSTableView {
-    var open:() -> Void = {}
-    var cancel:() -> Void = {}
-    override func keyDown(with event:NSEvent) {
-        if event.keyCode == 36 || event.keyCode == 76 {open(); return}
-        if event.keyCode == 53 {cancel(); return}
-        super.keyDown(with:event)
+private final class SettingsResultsModel: ObservableObject {
+    @Published var entries = [SettingsSearchEntry]()
+    @Published var selection: Int?
+    @Published var focusRequest = 0
+    @Published var revision = 0
+    var onOpen: (SettingsSearchEntry) -> Void = { _ in }
+    var onCancel: () -> Void = {}
+    func openSelection() {
+        if let selection, entries.indices.contains(selection) { onOpen(entries[selection]) }
     }
 }
 
-final class SettingsSearchResults: NSView, NSTableViewDataSource, NSTableViewDelegate {
-    private let table = SettingsSearchTable()
-    private let caption = NSTextField(labelWithString:"")
-    private let empty = NSTextField(labelWithString:L10n.text(.settings,"search.empty"))
-    private var entries = [SettingsSearchEntry]()
-    var onOpen:(SettingsSearchEntry) -> Void = {_ in}
-    var onCancel:() -> Void = {}
+final class SettingsSearchResults: NSView {
+    private let model = SettingsResultsModel()
+    var onOpen: (SettingsSearchEntry) -> Void {
+        get { model.onOpen }
+        set { model.onOpen = newValue }
+    }
+    var onCancel: () -> Void {
+        get { model.onCancel }
+        set { model.onCancel = newValue }
+    }
     init() {
         super.init(frame:.zero)
-        let scroll = NSScrollView(); scroll.drawsBackground = false; scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
-        scroll.verticalScrollElasticity = .allowed
-        table.addTableColumn(NSTableColumn(identifier:.init("setting")))
-        table.headerView = nil; table.style = .plain; table.backgroundColor = .clear; table.rowHeight = 62
-        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle; table.autoresizingMask = [.width]
-        table.intercellSpacing = .zero; table.dataSource = self; table.delegate = self
-        table.target = self; table.action = #selector(openSelection)
-        table.setAccessibilityLabel(L10n.text(.settings,"search.text"))
-        table.open = { [weak self] in self?.openSelection() }; table.cancel = { [weak self] in self?.onCancel() }
-        scroll.documentView = table
-        caption.font = .systemFont(ofSize:12,weight:.medium); caption.textColor = .secondaryLabelColor
-        empty.font = .systemFont(ofSize:14); empty.textColor = .secondaryLabelColor
-        for view in [caption,scroll,empty] {view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view)}
-        NSLayoutConstraint.activate([
-            caption.leadingAnchor.constraint(equalTo:leadingAnchor,constant:24),caption.topAnchor.constraint(equalTo:topAnchor,constant:20),
-            scroll.topAnchor.constraint(equalTo:caption.bottomAnchor,constant:12),scroll.leadingAnchor.constraint(equalTo:leadingAnchor,constant:12),scroll.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-12),scroll.bottomAnchor.constraint(equalTo:bottomAnchor),
-            empty.centerXAnchor.constraint(equalTo:centerXAnchor),empty.topAnchor.constraint(equalTo:caption.bottomAnchor,constant:40)
-        ])
+        let host = NSHostingView(rootView: SettingsResultsView(model:model))
+        host.frame = bounds
+        host.autoresizingMask = [.width,.height]
+        addSubview(host)
     }
-    required init?(coder:NSCoder) {fatalError()}
+    required init?(coder:NSCoder) { fatalError() }
     func show(_ values:[SettingsSearchEntry]) {
-        entries = values; caption.stringValue = L10n.format(.settings,"search.show.text",String(describing:values.count)); empty.isHidden = !values.isEmpty
-        table.reloadData()
-        if !values.isEmpty {table.selectRowIndexes(IndexSet(integer:0),byExtendingSelection:false); table.scrollRowToVisible(0)}
+        model.entries = values
+        model.selection = values.isEmpty ? nil : 0
+        model.revision += 1
     }
-    func focus() {window?.makeFirstResponder(table)}
-    @objc func openSelection() {
-        guard entries.indices.contains(table.selectedRow) else {return}
-        onOpen(entries[table.selectedRow])
-    }
-    func numberOfRows(in tableView:NSTableView) -> Int {entries.count}
-    func tableView(_ tableView:NSTableView,rowViewForRow row:Int) -> NSTableRowView? {AccentSelectionRow()}
-    func tableView(_ tableView:NSTableView,viewFor tableColumn:NSTableColumn?,row:Int) -> NSView? {
-        let entry = entries[row], cell = NSTableCellView()
-        let title = NSTextField(labelWithString:entry.title)
-        title.font = .systemFont(ofSize:13,weight:.medium)
-        let path = NSTextField(labelWithString:entry.location+(entry.condition.isEmpty ? "" : " · "+entry.condition))
-        path.font = .systemFont(ofSize:11); path.textColor = .secondaryLabelColor
-        for field in [title,path] {field.lineBreakMode = .byTruncatingTail}
-        let arrow = NSImageView(image:NSImage(systemSymbolName:"chevron.right",accessibilityDescription:nil)!)
-        arrow.contentTintColor = .tertiaryLabelColor
-        for view in [title,path,arrow] {view.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview(view)}
-        cell.hoverHelp = entry.title+"\n"+path.stringValue
-        cell.textField = title; cell.setAccessibilityLabel(entry.title+"，"+path.stringValue)
-        NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo:cell.leadingAnchor,constant:12),title.topAnchor.constraint(equalTo:cell.topAnchor,constant:11),
-            path.leadingAnchor.constraint(equalTo:title.leadingAnchor),path.topAnchor.constraint(equalTo:title.bottomAnchor,constant:5),
-            arrow.trailingAnchor.constraint(equalTo:cell.trailingAnchor,constant:-12),arrow.centerYAnchor.constraint(equalTo:cell.centerYAnchor),arrow.widthAnchor.constraint(equalToConstant:12),
-            title.trailingAnchor.constraint(lessThanOrEqualTo:arrow.leadingAnchor,constant:-12),path.trailingAnchor.constraint(lessThanOrEqualTo:arrow.leadingAnchor,constant:-12)
-        ])
-        return cell
-    }
+    func focus() { model.focusRequest += 1 }
+    func openSelection() { model.openSelection() }
 }
 
-final class SettingsSearchHighlight: NSView {
-    override func hitTest(_ point:NSPoint) -> NSView? {nil}
-    override func draw(_ dirtyRect:NSRect) {
-        AppAccent.color.withAlphaComponent(0.14).setFill()
-        NSBezierPath(roundedRect:bounds,xRadius:6,yRadius:6).fill()
+private struct SettingsResultsView: View {
+    @ObservedObject var model: SettingsResultsModel
+    @FocusState private var focused: Bool
+    var body: some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(L10n.format(.settings,"search.show.text",String(model.entries.count)))
+                .font(.subheadline).foregroundStyle(.secondary).padding([.top,.horizontal],20)
+            ScrollViewReader { proxy in
+                List(selection:$model.selection) {
+                    ForEach(model.entries.indices,id:\.self) { index in
+                        let entry = model.entries[index]
+                        let path = entry.location + (entry.condition.isEmpty ? "" : " · " + entry.condition)
+                        HStack {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(entry.title).fontWeight(.medium).lineLimit(1)
+                                Text(path).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer()
+                            Image(systemName:"chevron.right").foregroundStyle(.tertiary)
+                        }.padding(.vertical,5).contentShape(Rectangle()).tag(index)
+                        .onTapGesture { model.onOpen(entry) }
+                        .accessibilityAction { model.onOpen(entry) }.help(entry.title + "\n" + path)
+                    }
+                }.listStyle(.plain).focused($focused).accessibilityLabel(settingsText("search.text"))
+                .overlay(alignment:.top) { if model.entries.isEmpty { Text(settingsText("search.empty")).foregroundStyle(.secondary).padding(32) } }
+                .onChange(of:model.focusRequest) { _,_ in focused = true }
+                .onChange(of:model.revision) { _,_ in if !model.entries.isEmpty { proxy.scrollTo(0,anchor:.top) } }
+                .onKeyPress(.return) { model.openSelection(); return .handled }
+                .onKeyPress(.escape) { model.onCancel(); return .handled }
+            }
+        }.modifier(PetAccentTint())
     }
 }

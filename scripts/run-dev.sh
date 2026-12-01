@@ -8,8 +8,8 @@ source scripts/build-options.sh
 bailong_entry=dev; bailong_entry_command=run-dev.command
 bailong_parse_options "$@"
 source scripts/build-resources.sh
-source_commit="$(bailong_source_commit)"
-bailong_header "开发程序" "$target_arch" "$source_commit"
+bailong_read_source
+bailong_header "开发程序" "$target_arch" "$(bailong_source_label)"
 bailong_check_tools
 source scripts/swift-sources.sh
 (( ${#swift_sources} > 0 )) || { bailong_error "未找到 Swift 源码。请完整解压仓库。"; exit 1; }
@@ -24,16 +24,17 @@ dev_dir=".build/dev"
 binary="$dev_dir/BailongPetDev"
 bailong_check_output "$dev_dir"
 if (( bailong_check_only )); then bailong_ok "检查通过"; exit 0; fi
-build_plist_entry="$(bailong_build_plist_entry "$source_commit")"
 dev_build_environment="$bailong_build_environment
-build_plist_entry=$build_plist_entry"
+commit=$bailong_build_commit
+branch=$bailong_build_branch
+dirty=$bailong_build_dirty"
 mkdir -p .build/module-cache
 rebuild=0
 [[ -x "$binary" ]] || rebuild=1
 source_manifest="${(F)swift_sources}"
 [[ -f "$dev_dir/sources.txt" && "$(<"$dev_dir/sources.txt")" == "$source_manifest" ]] || rebuild=1
 [[ -f "$dev_dir/environment.txt" && "$(<"$dev_dir/environment.txt")" == "$dev_build_environment" ]] || rebuild=1
-for source in $swift_sources VERSION scripts/swift-sources.sh scripts/swift-environment.sh scripts/build-resources.sh "$bailong_info_strings" "${0:A}"; do
+for source in $swift_sources VERSION scripts/swift-sources.sh scripts/swift-environment.sh scripts/build-preflight.sh scripts/build-resources.sh "$bailong_info_strings" "${0:A}"; do
     if [[ "$source" -nt "$binary" ]]; then rebuild=1; break; fi
 done
 
@@ -48,13 +49,13 @@ if (( rebuild )); then
 <key>CFBundleIdentifier</key><string>com.bailongpet.appkit</string>
 <key>CFBundleName</key><string>白龙桌宠Swift（开发）</string>
 <key>CFBundleVersion</key><string>${version%%-*}</string>
-$build_plist_entry
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>CFBundleAllowMixedLocalizations</key><true/>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+    bailong_write_build_info "$dev_dir/Info.plist"
     bailong_localize_info_plist "$dev_dir/Info.plist"
     bailong_compile "$bailong_swiftc" $bailong_sdk_flags -O -whole-module-optimization -swift-version 5 \
         -target "$target_arch-apple-macosx14.0" -module-cache-path .build/module-cache \

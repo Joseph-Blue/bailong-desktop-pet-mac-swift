@@ -1,4 +1,4 @@
-import AppKit
+import SwiftUI
 
 extension NSMenu {
     func showProvidedImages() {
@@ -174,34 +174,6 @@ final class BubbleCloseButton: HoverIconButton {
 }
 final class TopDownView: NSView {override var isFlipped: Bool {true}}
 
-final class RoundedSectionBackground:NSView {
-    private let solidFill:Bool
-
-    init(content:NSView,horizontalInset:CGFloat = 12,verticalInset:CGFloat = 12,solidFill:Bool = false) {
-        self.solidFill = solidFill
-        super.init(frame:.zero)
-        addSubview(content); content.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo:leadingAnchor,constant:horizontalInset),
-            content.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-horizontalInset),
-            content.topAnchor.constraint(equalTo:topAnchor,constant:verticalInset),
-            content.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-verticalInset)
-        ])
-    }
-    required init?(coder:NSCoder) {fatalError()}
-
-    override func draw(_ dirtyRect:NSRect) {
-        let dark = effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
-        let tint = dark ? NSColor.white : .black
-        let strength:CGFloat = dark ? 0.045 : 0.025
-        let base = NSColor.windowBackgroundColor
-        let fill = solidFill ? (base.blended(withFraction:strength,of:tint) ?? base).withAlphaComponent(1) : tint.withAlphaComponent(strength)
-        fill.setFill()
-        NSBezierPath(roundedRect:bounds,xRadius:12,yRadius:12).fill()
-    }
-    override func viewDidChangeEffectiveAppearance() {super.viewDidChangeEffectiveAppearance(); needsDisplay = true}
-}
-
 class ContentCursorPanel:NSPanel {
     var tracksContentCursor = false
     override func performKeyEquivalent(with event:NSEvent) -> Bool {
@@ -364,69 +336,39 @@ final class BubbleBackgroundView: NSView {
     deinit {fade?.invalidate(); NotificationCenter.default.removeObserver(self); NSWorkspace.shared.notificationCenter.removeObserver(self)}
 }
 // 选项是静态信息，不使用 NSButton，也不注册点击、悬停或键盘焦点。
-private final class TaskQuestionOptionView: NSView {
-    let scale: CGFloat
-    init(frame:NSRect,scale:CGFloat) {self.scale = scale; super.init(frame:frame)}
-    required init?(coder:NSCoder) {fatalError()}
-    override var isFlipped: Bool {true}
-    override func draw(_ dirtyRect:NSRect) {
-        let dark = effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
-        (dark ? NSColor.white.withAlphaComponent(0.07) : NSColor.black.withAlphaComponent(0.045)).setFill()
-        let shape = NSBezierPath(roundedRect:bounds.insetBy(dx:0.5,dy:0.5),xRadius:8*scale,yRadius:8*scale)
-        shape.fill()
-        if NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast {NSColor.separatorColor.setStroke(); shape.lineWidth = 1; shape.stroke()}
-    }
-    override func viewDidChangeEffectiveAppearance() {super.viewDidChangeEffectiveAppearance(); needsDisplay = true}
-}
 enum TaskQuestionLayout {
     static func document(_ questions:[TaskQuestion],width:CGFloat,scale:CGFloat,fontSize:CGFloat) -> NSView {
-        let document = TopDownView(frame:NSRect(x:0,y:0,width:width,height:0))
-        let bodyFont = NSFont.systemFont(ofSize:fontSize,weight:.medium)
-        let detailFont = NSFont.systemFont(ofSize:max(10*scale,fontSize-2*scale))
-        func text(_ value:String,_ font:NSFont,_ width:CGFloat,color:NSColor = .labelColor) -> NSTextField {
-            let view = label(value); view.font = font; view.textColor = color
-            view.maximumNumberOfLines = 0; view.lineBreakMode = .byWordWrapping
-            view.frame.size = NSSize(width:width,height:view.cell!.cellSize(forBounds:NSRect(x:0,y:0,width:width,height:CGFloat.greatestFiniteMagnitude)).height.rounded(.up))
-            return view
-        }
-        var y:CGFloat = 0
-        for (questionIndex,question) in questions.enumerated() {
-            if questionIndex > 0 {y += 16*scale}
-            let prompt = text(question.prompt,bodyFont,width)
-            prompt.frame.origin.y = y; document.addSubview(prompt); y += prompt.frame.height
-            for (index,option) in question.options.enumerated() {
-                y += 8*scale
-                let padding = 10*scale, numberWidth = 18*scale, gap = 6*scale
-                let contentX = padding+numberWidth+gap, contentWidth = width-contentX-padding
-                let badge = option.recommended ? text(L10n.text(.tasks,"nativeControls.badge"),detailFont,34*scale,color:AppAccent.foregroundColor) : nil
-                let titleWidth = contentWidth-(badge.map {$0.frame.width+gap} ?? 0)
-                let name = text(option.title,bodyFont,titleWidth)
-                name.frame.origin = NSPoint(x:contentX,y:padding)
-                let number = text(String(index+1),detailFont,numberWidth,color:.secondaryLabelColor)
-                number.frame.origin = NSPoint(x:padding,y:padding)
-                // 行容器使用向下坐标；按标题首行基线对齐不同字号，而非对齐文本框顶边。
-                let baseline = name.alignmentRect(forFrame:name.frame).minY+name.firstBaselineOffsetFromTop
-                func alignFirstBaseline(_ view:NSTextField) {
-                    let current = view.alignmentRect(forFrame:view.frame).minY+view.firstBaselineOffsetFromTop
-                    view.frame.origin.y += baseline-current
+        let bodyFont = Font.system(size: fontSize, weight: .medium)
+        let detailFont = Font.system(size: max(10 * scale,fontSize - 2 * scale))
+        let content = VStack(alignment: .leading, spacing: 16 * scale) {
+            ForEach(questions.indices, id: \.self) { index in
+                let question = questions[index]
+                VStack(alignment: .leading, spacing: 8 * scale) {
+                    Text(question.prompt).font(bodyFont)
+                    ForEach(question.options.indices, id: \.self) { index in
+                        let option = question.options[index]
+                        HStack(alignment: .firstTextBaseline, spacing: 6 * scale) {
+                            Text(String(index+1)).font(detailFont).foregroundStyle(.secondary)
+                                .frame(width: 18 * scale, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 4 * scale) {
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(option.title).font(bodyFont)
+                                    Spacer(minLength: 0)
+                                    if option.recommended {
+                                        Text(L10n.text(.tasks,"nativeControls.badge")).font(detailFont).foregroundStyle(Color(nsColor: AppAccent.foregroundColor))
+                                    }
+                                }
+                                if let detail = option.detail, !detail.isEmpty {
+                                    Text(detail).font(detailFont).foregroundStyle(.secondary)
+                                }
+                            }
+                        }.padding(10 * scale).background(.quaternary, in: RoundedRectangle(cornerRadius: 6 * scale))
+                    }
                 }
-                alignFirstBaseline(number)
-                if let badge {
-                    badge.frame.origin = NSPoint(x:width-padding-badge.frame.width,y:padding)
-                    alignFirstBaseline(badge)
-                }
-                var rowHeight = max(name.frame.maxY,number.frame.maxY,badge?.frame.maxY ?? 0)
-                let detail = option.detail.flatMap {$0.isEmpty ? nil : text($0,detailFont,contentWidth,color:.secondaryLabelColor)}
-                if let detail {detail.frame.origin = NSPoint(x:contentX,y:rowHeight+4*scale); rowHeight += 4*scale+detail.frame.height}
-                rowHeight += padding
-                let row = TaskQuestionOptionView(frame:NSRect(x:0,y:y,width:width,height:rowHeight),scale:scale)
-                row.addSubview(number); row.addSubview(name)
-                if let badge {row.addSubview(badge)}
-                if let detail {row.addSubview(detail)}
-                document.addSubview(row); y += rowHeight
             }
-        }
-        document.frame.size.height = y
-        return document
+        }.frame(width: width, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+        let host = NSHostingView(rootView: content)
+        host.setFrameSize(host.fittingSize)
+        return host
     }
 }

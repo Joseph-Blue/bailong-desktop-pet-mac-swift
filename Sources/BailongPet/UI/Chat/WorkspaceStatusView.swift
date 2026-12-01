@@ -1,11 +1,11 @@
-import AppKit
+import SwiftUI
 
 @objc protocol WorkspaceStatusSettingsAction {
     func showWorkspaceStatusSettings(_ sender:Any?)
 }
 
 // 一条共用的次级信息行：目录入口、Git 摘要、本轮修改。可见入口与倒计时收起的独立小窗按事件更新。
-final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
+final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     static let compactButtonHeight:CGFloat = 20
     private let directory = WorkspaceLinkButton()
     private let git = HoverIconButton(symbol:"arrow.triangle.branch",label:L10n.text(.workspace,"status.git")), changes = HoverIconButton(symbol:"doc",label:L10n.text(.workspace,"status.git.2"))
@@ -26,7 +26,30 @@ final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
     private var overviewWidth:CGFloat?
     private var fullChanges = NSAttributedString(string:"")
     private var compact = false
-    private var buttonHeights = [NSLayoutConstraint]()
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    var spacing: CGFloat = 10 { didSet { if spacing != oldValue { renderBar() } } }
+    private var barHeight: CGFloat { compact ? Self.compactButtonHeight * (git.font?.pointSize ?? 11)/11 : 24 }
+    override var intrinsicContentSize: NSSize {
+        let widths = [directory, git, changes].filter { !$0.isHidden }.map { button in
+            min(button.intrinsicContentSize.width, button === git ? 280 : .greatestFiniteMagnitude)
+        }
+        return NSSize(width: widths.reduce(0,+) + CGFloat(max(0,widths.count - 1))*spacing, height: barHeight)
+    }
+    override var fittingSize: NSSize { intrinsicContentSize }
+    private func renderBar() {
+        let directory = self.directory, git = self.git, changes = self.changes
+        host.rootView = AnyView(HStack(spacing: spacing) {
+            if !directory.isHidden {
+                NativeControl(view: directory).frame(minWidth: 40, idealWidth: directory.intrinsicContentSize.width)
+            }
+            if !git.isHidden {
+                NativeControl(view: git).frame(idealWidth: min(280,git.intrinsicContentSize.width), maxWidth: 280)
+            }
+            Spacer(minLength: 0)
+            if !changes.isHidden { NativeControl(view: changes).fixedSize(horizontal: true, vertical: false) }
+        }.frame(height: barHeight))
+        invalidateIntrinsicContentSize()
+    }
     private var active = false, windowObserver:NSObjectProtocol?
     var onContentChange:() -> Void = {}
     var onOpen:(URL) -> Void = {_ in}
@@ -43,7 +66,7 @@ final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
         directory.usesMonochromeLink = monochromeDirectory
         directory.font = .systemFont(ofSize:fontSize)
         updateDirectory()
-        for constraint in buttonHeights {constraint.constant = compact ? Self.compactButtonHeight*fontSize/11 : 24}
+        defer { renderBar() }
         for button in [git,changes] {button.horizontalPadding = compact ? 2 : 6}
         let font = NSFont.monospacedSystemFont(ofSize:fontSize,weight:.semibold)
         for button in [git,changes] where button.font != font {
@@ -69,7 +92,7 @@ final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
     var hasPresentedDetails:Bool {popover.isShown || git.isHighlighted || changes.isHighlighted || directory.isHighlighted}
     override init(frame:NSRect) {
         super.init(frame:frame)
-        orientation = .horizontal; alignment = .centerY; distribution = .fill; spacing = 10
+        host.sizingOptions = []; host.frame = bounds; host.autoresizingMask = [.width,.height]; addSubview(host)
         directory.font = .systemFont(ofSize:11); directory.onOpen = { [weak self] in self?.onOpen($0) }
         directory.setContentHuggingPriority(.defaultLow,for:.horizontal)
         directory.setContentCompressionResistancePriority(.init(249),for:.horizontal)
@@ -78,8 +101,6 @@ final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
             button.hoverHelp = nil
             button.imageHugsTitle = true
             button.font = .monospacedSystemFont(ofSize:11,weight:.semibold)
-            let height = button.heightAnchor.constraint(greaterThanOrEqualToConstant:24)
-            height.isActive = true; buttonHeights.append(height)
         }
         git.imagePosition = .imageLeading; git.imageScaling = .scaleProportionallyDown
         git.alignment = .left
@@ -91,11 +112,8 @@ final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
         changes.target = self; changes.action = #selector(openChanges)
         changes.setContentCompressionResistancePriority(.required,for:.horizontal)
         changes.setAccessibilityLabel(L10n.text(.workspace,"status.text.2"))
-        [directory,git,NSView(),changes].forEach {addArrangedSubview($0)}
-        git.widthAnchor.constraint(lessThanOrEqualToConstant:280).isActive = true
-        let directoryMinimum = directory.widthAnchor.constraint(greaterThanOrEqualToConstant:60)
-        directoryMinimum.priority = .defaultHigh; directoryMinimum.isActive = true
         git.isHidden = true; changes.isHidden = true; popover.delegate = self
+        renderBar()
     }
     required init?(coder:NSCoder) {fatalError()}
     override func viewDidMoveToWindow() {
@@ -164,7 +182,7 @@ final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
     }
     private func notifyLayoutChange() {if !popover.isShown {onStatusChange()}}
     func deactivate() {
-        active = false; detachMonitor(); fileEdits = []; git.isHidden = true; changes.isHidden = true; popover.close(); closeDiff()
+        active = false; detachMonitor(); fileEdits = []; git.isHidden = true; changes.isHidden = true; popover.close(); closeDiff(); renderBar()
     }
     private func closeDiff() {WorkspaceDiffPopover.close(anchoredTo:git); WorkspaceDiffPopover.close(anchoredTo:changes)}
     private func detachMonitor() {monitor?.detach(self); monitor = nil; git.hoverHelp = nil}
@@ -195,15 +213,11 @@ final class WorkspaceStatusView:NSStackView,NSPopoverDelegate {
     }
     func fitOverview(to width:CGFloat) {
         guard overviewWidth != width else {return}
-        if overviewWidth == nil {
-            for button in [git,changes] {
-                button.heightAnchor.constraint(lessThanOrEqualToConstant:Self.compactButtonHeight*(button.font?.pointSize ?? 11)/11).isActive = true
-            }
-        }
         overviewWidth = width
         fitButtons()
     }
     private func fitButtons() {
+        defer { renderBar() }
         if changes.attributedTitle != fullChanges {changes.attributedTitle = fullChanges}
         guard let width = overviewWidth else {return}
         git.imagePosition = .imageLeading; changes.imagePosition = .imageLeading
@@ -408,19 +422,17 @@ private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,N
     private let directory:String, repositories:[GitRepositoryState], repository:GitRepositoryState?, failure:String?
     private var snapshot:GitWorkspaceStatus? {repository?.status}
     var onSelectRepository:(String) -> Void = {_ in}
-    @objc private func selectRepository(_ sender:NSPopUpButton) {
-        guard let root = sender.selectedItem?.representedObject as? String else {return}
-        onSelectRepository(root)
-    }
     private let style:GitStatusStyle
     private let terms:GitTerminology
     private let spaceStatuses:[HuggingFaceSpace:HuggingFaceSpace.Result]
     private var loading:Bool
-    private var retryButton:NSButton?
-    func setLoading(_ loading:Bool) {
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    private var fileScroll: NSScrollView?
+    private var diffButton: NSButton?
+    func setLoading(_ loading: Bool) {
+        guard self.loading != loading else { return }
         self.loading = loading
-        retryButton?.isEnabled = !loading
-        retryButton?.title = loading ? L10n.text(.workspace,"status.setLoading.heading") : L10n.text(.workspace,"status.setLoading.heading.2")
+        if isViewLoaded { render() }
     }
     private var rows = [Row]()
     private let table = WorkspaceFileTable()
@@ -463,131 +475,6 @@ private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,N
     }
     required init?(coder:NSCoder) {fatalError()}
     override func loadView() {
-        let detailWidth:CGFloat = 420
-        let stack = NSStackView(); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 6
-        if repositories.count > 1 {
-            let picker = NSPopUpButton()
-            picker.autoenablesItems = false
-            picker.controlSize = .small
-            picker.cell?.lineBreakMode = .byTruncatingMiddle
-            picker.setAccessibilityLabel(terms.text("gitWorkspace.selectRepository"))
-            for item in repositories {
-                let option = NSMenuItem(title:item.summary(using:terms),action:nil,keyEquivalent:"")
-                option.representedObject = item.root
-                picker.menu?.addItem(option)
-                if item.root == repository?.root {picker.select(option)}
-            }
-            picker.target = self; picker.action = #selector(selectRepository(_:))
-            stack.addArrangedSubview(picker)
-            picker.widthAnchor.constraint(equalToConstant:detailWidth).isActive = true
-        }
-        let heading = NSTextField(labelWithString:snapshot?.title ?? terms.text("status.heading.2"))
-        heading.font = .systemFont(ofSize:13,weight:.semibold)
-        heading.maximumNumberOfLines = 1
-        heading.lineBreakMode = .byTruncatingMiddle
-        heading.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-        heading.setHoverHelp(snapshot?.title) { [weak heading] in heading?.hasTruncatedText == true }
-        let kind = snapshot?.repositoryKind ?? .generic
-        let kinds = kind == .generic ? [.generic] : [kind,.generic]
-        let sources = kinds.map {kind in
-            let icon = NSImageView(image:GitIcons.repository(kind))
-            icon.imageScaling = .scaleProportionallyDown; icon.contentTintColor = .secondaryLabelColor
-            NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant:16),icon.heightAnchor.constraint(equalToConstant:16)])
-            return icon
-        }
-        let title = NSStackView(views:sources); title.alignment = .centerY; title.spacing = 6
-        title.addArrangedSubview(heading)
-        let top = NSStackView(views:[title,NSView()])
-        top.alignment = .centerY; top.spacing = 12
-        if failure != nil {
-            let retry = ActionButton(L10n.text(.workspace,"status.setLoading.heading.2")) { [weak self] in self?.onRetry() }
-            retryButton = retry
-            retry.widthAnchor.constraint(greaterThanOrEqualToConstant:70).isActive = true
-            top.addArrangedSubview(retry)
-            setLoading(loading)
-        }
-        let settings = HoverIconButton(symbol:"questionmark.circle",label:L10n.text(.workspace,"status.settings"))
-        settings.symbolConfiguration = .init(pointSize:15,weight:.bold)
-        settings.hoverCornerRadius = 10
-        settings.widthAnchor.constraint(equalToConstant:22).isActive = true
-        settings.heightAnchor.constraint(equalToConstant:22).isActive = true
-        settings.target = NSApp.delegate
-        settings.action = #selector(WorkspaceStatusSettingsAction.showWorkspaceStatusSettings(_:))
-        top.addArrangedSubview(settings)
-        stack.addArrangedSubview(top)
-        if let failure,snapshot != nil {
-            let error = NSTextField(wrappingLabelWithString:failure); error.textColor = StatusTextColor.orange
-            error.font = .systemFont(ofSize:11); stack.addArrangedSubview(error)
-        }
-        let summaryFont = NSFont.systemFont(ofSize:11)
-        func label(_ value:String) -> NSTextField {
-            let field = NSTextField(wrappingLabelWithString:value)
-            field.font = summaryFont; field.textColor = .labelColor
-            field.isSelectable = true; return field
-        }
-        func selectableLabel(_ content:NSAttributedString,width:CGFloat) -> SelectableRichText {
-            let text = SelectableRichText(frame:.zero)
-            text.attributedStringValue = content
-            text.selectedTextAttributes = [.backgroundColor:AppAccent.selectedTextBackground]
-            text.heightAnchor.constraint(equalToConstant:text.height(for:width)).isActive = true
-            return text
-        }
-        if let snapshot {
-            let summaryInset:CGFloat = 10, columnSpacing:CGFloat = 6
-            let workspaceTitle = terms.text("status.metadata.text"), remoteTitle = terms.text("status.metadata.text.2")
-            let upstreamTitle = terms.text("gitStatusText.repository.text"), pushTitle = GitStatusText.pushTitle(terms)
-            let captionTitles = [workspaceTitle,remoteTitle,upstreamTitle] + (snapshot.pushTarget == nil ? [] : [pushTitle])
-            let captionWidth = max(40,ceil(captionTitles.map {($0 as NSString).size(withAttributes:[.font:summaryFont]).width}.max() ?? 0)+4)
-            let valueWidth = detailWidth-2*summaryInset-captionWidth-columnSpacing
-            let summary = NSStackView(); summary.orientation = .vertical; summary.alignment = .leading; summary.spacing = 6
-            func metadata(_ title:String,_ value:NSView) {
-                let caption = NSTextField(labelWithString:title)
-                caption.font = summaryFont; caption.textColor = .labelColor
-                caption.widthAnchor.constraint(equalToConstant:captionWidth).isActive = true
-                value.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
-                value.setContentHuggingPriority(.defaultLow,for:.horizontal)
-                let row = NSStackView(views:[caption,value]); row.alignment = .firstBaseline; row.spacing = columnSpacing
-                row.distribution = .fill; summary.addArrangedSubview(row)
-                row.widthAnchor.constraint(equalTo:summary.widthAnchor).isActive = true
-            }
-            let workspace = WorkspaceLinkButton(); workspace.font = summaryFont
-            workspace.update(path:snapshot.root)
-            workspace.onOpen = {FinderFileReveal.openDirectory($0)}
-            metadata(workspaceTitle,workspace)
-            if let url = snapshot.remoteWebURL {
-                let repository = [snapshot.remoteHost,snapshot.remoteRepository].compactMap {$0}.joined(separator:"/")
-                metadata(remoteTitle,RepositoryLinkButton(url:url,label:[snapshot.remoteName,repository.isEmpty ? nil : repository].compactMap {$0}.joined(separator:" · ")))
-            } else if snapshot.remoteName == "." {metadata(remoteTitle,label(terms.text("status.metadata.text.3")))}
-            else if let remote = snapshot.remoteName {
-                metadata(remoteTitle,label(([remote]+[snapshot.remoteHost,snapshot.remoteRepository].compactMap {$0}).joined(separator:" · ")))
-            } else {metadata(remoteTitle,label(snapshot.remoteNames.isEmpty ? terms.text("status.metadata.text.4") : snapshot.remoteNames.joined(separator:"、")))}
-            let upstream = GitStatusText.tracking(snapshot,font:summaryFont,style:style,terms:terms)
-            metadata(upstreamTitle,selectableLabel(upstream,width:valueWidth))
-            if let pushTarget = snapshot.pushTarget {
-                let push = GitStatusText.push(pushTarget,font:summaryFont,style:style,terms:terms)
-                metadata(pushTitle,selectableLabel(push,width:valueWidth))
-            }
-            stack.addArrangedSubview(RoundedSectionBackground(content:summary,horizontalInset:summaryInset,verticalInset:8,solidFill:true))
-            let remoteSpace = snapshot.remoteSpace, pushSpace = snapshot.pushSpace
-            let spaces = [remoteSpace == pushSpace ? nil : remoteSpace,pushSpace].compactMap {$0}
-            for space in spaces {
-                let title = GitStatusText.spaceHeading(font:.systemFont(ofSize:11,weight:.semibold))
-                let detail = GitStatusText.spaceDetail(spaceStatuses[space],font:summaryFont,space:spaces.count > 1 ? space : nil)
-                let inset:CGFloat = 4
-                let body = selectableLabel(detail,width:detailWidth-2*inset)
-                let section = NSStackView(views:[NSTextField(labelWithAttributedString:title),body])
-                section.orientation = .vertical; section.alignment = .leading; section.spacing = 3
-                section.edgeInsets = NSEdgeInsets(top:2,left:inset,bottom:2,right:inset)
-                stack.addArrangedSubview(section)
-                body.widthAnchor.constraint(equalTo:section.widthAnchor,constant:-2*inset).isActive = true
-            }
-            let states = GitStatusText.stateDetails(snapshot,font:summaryFont,terms:terms)
-            if states.length > 0 {stack.addArrangedSubview(selectableLabel(states,width:detailWidth))}
-            if snapshot.clean {
-                let clean = GitStatusText.cleanLabel(font:summaryFont,style:style,terms:terms)
-                stack.addArrangedSubview(selectableLabel(clean,width:detailWidth))
-            }
-        } else {stack.addArrangedSubview(label(failure ?? (loading ? L10n.text(.workspace,"status.metadata.text.6") : terms.text("status.metadata.text.7"))))}
         if !rows.isEmpty {
             let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
             scroll.contentView.drawsBackground = false
@@ -613,17 +500,21 @@ private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,N
             }
             table.onDiff = onDiff
             table.setAccessibilityLabel(L10n.text(.workspace,"status.metadata.text.8"))
-            scroll.documentView = table; stack.addArrangedSubview(scroll)
-            scroll.heightAnchor.constraint(equalToConstant:min(300,rows.indices.reduce(CGFloat.zero) {$0+rowHeight($1)})).isActive = true
-            if snapshot?.entries.isEmpty == false {
-                let actions = NSStackView(views:[NSView(),table.makeDiffButton()]); actions.alignment = .centerY
-                stack.addArrangedSubview(actions)
-            }
+            scroll.documentView = table; fileScroll = scroll
+            if snapshot?.entries.isEmpty == false { diffButton = table.makeDiffButton() }
         }
-        view = NSView(); view.addSubview(stack); stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([stack.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:16),stack.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-16),stack.topAnchor.constraint(equalTo:view.topAnchor,constant:16),stack.bottomAnchor.constraint(equalTo:view.bottomAnchor,constant:-16),stack.widthAnchor.constraint(equalToConstant:detailWidth)])
-        for row in stack.arrangedSubviews {row.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive = true}
-        preferredContentSize = view.fittingSize
+        view = host
+        render()
+    }
+    private func render() {
+        let page = WorkspaceSummaryView(repositories: repositories, selection: repository?.root, snapshot: snapshot,
+            failure: failure, loading: loading, style: style, terms: terms, spaceStatuses: spaceStatuses,
+            fileScroll: fileScroll, diffButton: diffButton,
+            tableHeight: min(300, rows.indices.reduce(CGFloat.zero) { $0 + rowHeight($1) }),
+            select: { [weak self] in self?.onSelectRepository($0) }, retry: { [weak self] in self?.onRetry() })
+        host.rootView = AnyView(page.frame(width: 420).padding(16).fixedSize().modifier(PetAccentTint()))
+        preferredContentSize = host.fittingSize
+        host.setFrameSize(preferredContentSize)
     }
     private func rowHeight(_ row:Int) -> CGFloat {
         switch rows[row] {
