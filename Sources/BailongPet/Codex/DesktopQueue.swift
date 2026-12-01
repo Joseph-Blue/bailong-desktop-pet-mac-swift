@@ -14,6 +14,17 @@ enum DesktopQueue {
             }
         }
     }
+    enum SubmissionError:LocalizedError {
+        case sharedDaemonRequired
+        case unconfirmed(String)
+
+        var errorDescription:String? {
+            switch self {
+            case .sharedDaemonRequired: return L10n.text(.conversation,"desktopQueue.submit.sharedDaemonRequired")
+            case .unconfirmed(let reason): return L10n.text(.conversation,"desktopQueue.submit.message")+reason
+            }
+        }
+    }
     struct Destination {
         let app:NSRunningApplication
         let cli:URL
@@ -164,13 +175,11 @@ enum DesktopQueue {
     }
 
     // 后台持续排空输出。只解析回执和错误行，退出或超时只结束此次命令。
-    static func submit(cli:URL,store:URL,thread:UUID,text:String,completion:@escaping (Result<UUID,Error>) -> Void) throws -> Process {
+    static func submit(cli:URL,store:URL,thread:UUID,text:String,completion:@escaping (Result<UUID,SubmissionError>) -> Void) throws -> Process {
         let task = Process(), output = Pipe()
         task.executableURL = cli
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .withoutEscapingSlashes
-        let directory = String(decoding:try encoder.encode(store.path),as:UTF8.self)
-        task.arguments = ["queue","--disable","daemon_auto_start","-c","sqlite_home="+directory,
+        // Codex 从已核对的 CODEX_HOME 查找并复用共享后台。
+        task.arguments = ["queue","--disable","daemon_auto_start",
                           "--thread",thread.uuidString.lowercased(),"--message="+text]
         task.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         // 投递只使用已核对的本机存储，避免继承启动终端的远程路由。
@@ -198,17 +207,21 @@ enum DesktopQueue {
             let status = task.terminationStatus
             // CLI 向 stderr 输出警告，成功回执独占一行，须同时匹配队列项和原会话。
             let ids = lines.compactMap {receipt(Data($0.utf8),thread:thread)}
-            let result:Result<UUID,Error>
+            let errorLine = lines.last {$0.hasPrefix("Error: ") || $0.hasPrefix("error: ")}
+            let result:Result<UUID,SubmissionError>
             if status == 0,ids.count == 1 {
                 result = .success(ids[0])
+            } else if status != 0,task.terminationReason == .exit,
+                      errorLine?.dropFirst("Error: ".count).hasPrefix("cannot queue through an embedded app server while a local app-server daemon is running") == true {
+                result = .failure(.sharedDaemonRequired)
             } else {
                 let reason:String
                 if task.terminationReason == .uncaughtSignal {reason = L10n.format(.conversation,"desktopQueue.submit.text",String(describing:status))}
                 else if status == 0 {reason = L10n.text(.conversation,"desktopQueue.submit.text.2")}
-                else if let error = lines.last(where:{$0.hasPrefix("Error: ") || $0.hasPrefix("error: ")}) {
-                    reason = String(error.prefix(320))
+                else if let errorLine {
+                    reason = String(errorLine.prefix(320))
                 } else {reason = L10n.format(.conversation,"desktopQueue.submit.text.3",String(describing:status))}
-                result = .failure(PetFailure(message:L10n.text(.conversation,"desktopQueue.submit.message")+reason))
+                result = .failure(.unconfirmed(reason))
             }
             DispatchQueue.main.async {timeout.cancel(); completion(result)}
         }

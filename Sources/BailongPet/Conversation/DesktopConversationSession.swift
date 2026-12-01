@@ -324,7 +324,7 @@ final class DesktopConversationSession {
             }
         }
     }
-    private func applyQueueReceipt(_ result:Result<UUID,Error>,to key:String,thread:UUID,destination:DesktopQueue.Destination,
+    private func applyQueueReceipt(_ result:Result<UUID,DesktopQueue.SubmissionError>,to key:String,thread:UUID,destination:DesktopQueue.Destination,
                                    after previousTurn:String,request:UUID,text:String,entry:ChatEntry,trace:TerminalMonitor.Send?) {
         switch result {
         case .success(let id):
@@ -334,10 +334,14 @@ final class DesktopConversationSession {
             onSubmitted(key,text,entry)
             DesktopQueue.wake(thread,receipt:id,destination:destination)
         case .failure(let error):
-            trace?.step(L10n.text(.conversation,"desktopConversationSession.error.text"),.warning)
             desktopReplyNotes[key,default:[:]][.modern] = error.localizedDescription
-            unconfirmedSubmissions[key] = UnconfirmedSubmission(channel:.modern,request:request,text:text,entry:entry)
-            desktopUnconfirmed.insert(key)
+            if case .unconfirmed = error {
+                trace?.step(L10n.text(.conversation,"desktopConversationSession.error.text"),.warning)
+                unconfirmedSubmissions[key] = UnconfirmedSubmission(channel:.modern,request:request,text:text,entry:entry)
+                desktopUnconfirmed.insert(key)
+            } else {
+                trace?.step(error.localizedDescription,.warning)
+            }
         }
         onChange()
     }

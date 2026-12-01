@@ -118,6 +118,7 @@
 /* 参数 %1$@ = status */
 "desktopQueue.submit.text.3" = "队列命令退出码为 %1$@。";
 "desktopQueue.submit.message" = "入队结果待确认。";
+"desktopQueue.submit.sharedDaemonRequired" = "消息未入队。Codex 已有后台在运行，拒绝了这次提交。";
 
 /* desktopReply */
 "desktopReply.ownerUnavailable.text" = "Codex 尚未加载这条会话。";
