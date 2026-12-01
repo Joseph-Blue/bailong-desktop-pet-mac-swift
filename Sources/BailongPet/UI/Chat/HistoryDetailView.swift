@@ -8,7 +8,7 @@ final class HistoryDetailState: ObservableObject {
         var stopTitle: String?
         var stopEnabled = false
         var check = false
-        var steering = false
+        var nextTurnAfter: String?
     }
     struct Page: Equatable {
         let text: String
@@ -45,7 +45,7 @@ struct HistoryDetailView: View {
     let retry: () -> Void
     let stop: () -> Void
     let check: () -> Void
-    let send: () -> Void
+    let send: (String?) -> Void
 
     var body: some View {
         VStack(spacing:0) {
@@ -53,9 +53,7 @@ struct HistoryDetailView: View {
                 HStack {
                     Text(state.title).fontWeight(.semibold).lineLimit(1).help(state.titleHelp)
                     Spacer(minLength:8)
-                    if !state.actions.steering {
-                        Text(state.status).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(state.statusHelp)
-                    }
+                    Text(state.status).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(state.statusHelp)
                     if let current = state.match {
                         Text(current.text).font(.caption).foregroundStyle(.secondary)
                         arrow("chevron.up","chatWindow.text.2",enabled:current.canNavigate) { match(-1) }
@@ -77,9 +75,6 @@ struct HistoryDetailView: View {
             Divider()
             VStack(alignment:.trailing,spacing:8) {
                 NativeControl(view:editor).frame(height:state.inputHeight)
-                if state.actions.steering {
-                    Text(ChatInputState.steeringHint).fontWeight(.semibold).textSelection(.enabled).multilineTextAlignment(.trailing)
-                }
                 HStack(spacing:12) {
                     if state.actions.external { NativeControl(view:inherited).frame(width:state.modelWidth) }
                     else { NativeControl(view:model).frame(width:state.modelWidth) }
@@ -90,8 +85,10 @@ struct HistoryDetailView: View {
                     Spacer(minLength:4)
                     if let title = state.actions.stopTitle { Button(title,action:stop).disabled(!state.actions.stopEnabled) }
                     if state.actions.check { Button(L10n.text(.conversation,"chatWindow.button.3"),action:check) }
-                    ChatSendButton(enabled:state.canSend, shortcut:state.shortcut,
-                                   font:model.font ?? .systemFont(ofSize:13), send:send).fixedSize()
+                    let nextTurnAfter = state.actions.nextTurnAfter
+                    ChatSendButton(title:ChatInputState.sendTitle(nextTurnAfter:nextTurnAfter),enabled:state.canSend,
+                                   shortcut:state.shortcut,font:model.font ?? .systemFont(ofSize:13),
+                                   send:{send(nextTurnAfter)}).fixedSize()
                 }
             }.padding(.horizontal,20).padding(.vertical,16)
         }.modifier(PetAccentTint())

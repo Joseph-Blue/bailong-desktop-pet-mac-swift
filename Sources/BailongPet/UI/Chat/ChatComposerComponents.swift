@@ -10,7 +10,7 @@ final class ChatReadOnlyModelField: ModelSummaryButton {
         setAccessibilityRole(.staticText)
     }
     required init?(coder:NSCoder) {fatalError()}
-    func update(settings:DesktopReply.Settings?,conversation:Conversation?,notice:DesktopConversationSession.ModelNotice?) {
+    func update(settings:DesktopReply.Settings?,conversation:Conversation?,notice:DesktopConversationSession.ModelNotice?,hookModel:String? = nil) {
         if let settings {
             let effort = settings.effort.map(ChatModelSettings.effortName) ?? L10n.text(.conversation,"composerControls.effort")
             let provider = settings.modelProvider ?? conversation?.modelProvider
@@ -28,11 +28,15 @@ final class ChatReadOnlyModelField: ModelSummaryButton {
             help += L10n.text(.conversation,"composerControls.update.text.3")+settings.model+L10n.text(.conversation,"composerControls.update.text.4")+effort
             if let tier = settings.serviceTier {help += L10n.text(.conversation,"composerControls.update.text.5")+CodexServiceTier.displayName(tier)}
             hoverHelp = help
+        } else if let hookModel {
+            setSummary(ModelPresentation.name(hookModel),speed:.standard)
+            hoverHelp = hookModel
         } else {
             setSummary(notice?.message ?? L10n.text(.conversation,"composerControls.update.text.6"),speed:.standard)
             setHoverHelp(title) { [weak self] in self?.hasTruncatedTitle == true }
         }
-        setAccessibilityLabel(L10n.text(.conversation,"composerControls.update.text.7"))
+        setAccessibilityLabel(L10n.text(.conversation,hookModel == nil ? "composerControls.update.text.7" : "composerControls.hookModel"))
+        setAccessibilityValue(hookModel)
         setAccessibilityHelp(hoverHelp)
     }
 }

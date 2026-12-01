@@ -32,7 +32,7 @@ struct ComposerView: View {
     let codex: () -> Void
     let stop: () -> Void
     let check: () -> Void
-    let send: () -> Void
+    let send: (String?) -> Void
 
     private var state: ChatInputState { display.state }
     private func text(_ key:String) -> String { L10n.text(.conversation,key) }
@@ -69,7 +69,7 @@ struct ComposerView: View {
                 }
             } else { NativeControl(view:editor).frame(height:display.inputHeight) }
 
-            let note = state.showsSteeringHint ? "" : state.note
+            let note = state.note
             HStack(spacing:12) {
                 modelRow
                 Spacer(minLength:0)
@@ -79,10 +79,6 @@ struct ComposerView: View {
             }
             if !note.isEmpty && !display.inlineStatus {
                 ComposerStatusText(message:note).fixedSize(horizontal:false,vertical:true)
-            }
-            if state.showsSteeringHint {
-                Text(ChatInputState.steeringHint).fontWeight(.semibold).multilineTextAlignment(.trailing)
-                    .frame(maxWidth:.infinity,alignment:.trailing).textSelection(.enabled)
             }
             HStack(spacing:8) {
                 Button(text("composer.historyLink"),action:history)
@@ -100,8 +96,10 @@ struct ComposerView: View {
                 if state.unconfirmed { Button(text("chatWindow.button.3"),action:check) }
                 Spacer(minLength:0)
                 if display.failure == nil {
-                    ChatSendButton(enabled:display.canSend, shortcut:display.shortcut,
-                                   font:.systemFont(ofSize:display.fontSize), send:send).fixedSize()
+                    let nextTurnAfter = state.nextTurnAfter
+                    ChatSendButton(title:ChatInputState.sendTitle(nextTurnAfter:nextTurnAfter),enabled:display.canSend,
+                                   shortcut:display.shortcut,font:.systemFont(ofSize:display.fontSize),
+                                   send:{send(nextTurnAfter)}).fixedSize()
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }.font(.system(size:display.fontSize)).padding(16)

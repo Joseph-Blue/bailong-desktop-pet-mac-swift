@@ -56,7 +56,9 @@ final class ChatDraftCache {
 // 两个界面共用的显示状态，不持有发送逻辑或改变任务生命周期。
 struct ChatInputState {
     static let jumpToCodexTitle = L10n.text(.conversation,"conversationInput.jumpToCodexTitle")
-    static let steeringHint = L10n.format(.conversation,"conversationInput.steeringHint",String(describing:jumpToCodexTitle))
+    static func sendTitle(nextTurnAfter: String?) -> String {
+        L10n.text(.conversation,nextTurnAfter == nil ? "chatViewLayout.configureSendButton.text" : "conversationInput.queueNextTurn")
+    }
     var conversation:Conversation?
     var kind:ConversationKind = .persona
     var runningTitle:String?
@@ -64,17 +66,19 @@ struct ChatInputState {
     var stopping = false, executing = false, newConversation = false
     var sending = false, unconfirmed = false, readOnly = false
     var replyMode:DesktopReply.Mode?
+    var nextTurnAfter:String?
     var modelSettings:DesktopReply.Settings?
+    var hookModel:String?
     var modelNote:DesktopConversationSession.ModelNotice?
     var replyNote:String?
     var desktopReady = false
     var desktopPreparing = false
-    var requiresCodexForSteering = false
-    var showsSteeringHint:Bool {requiresCodexForSteering && canEdit && !unconfirmed && replyNote == nil}
     var showsModelRetry:Bool {!desktopReady && modelNote?.canRetry == true}
     var canEdit:Bool {conversation != nil && runningTitle == nil && !sending && !readOnly}
     func canSend(models:ChatModelSettings) -> Bool {
-        canEdit && !unconfirmed && (kind == .project ? conversation?.threadID != nil && replyMode != nil : !models.loading && models.error == nil)
+        guard canEdit, !unconfirmed else {return false}
+        if kind == .project {return conversation?.threadID != nil && (replyMode != nil || nextTurnAfter != nil)}
+        return !models.loading && models.error == nil
     }
     var composerTitle:String {
         let preferences = PetPreferences.shared
@@ -97,7 +101,6 @@ struct ChatInputState {
         if ownsRunningTask {return PetPreferences.shared.statusLine("historyBusyTemplate")}
         if let runningTitle {return L10n.text(.conversation,"conversationInput.canSend.text.5")+runningTitle}
         if let replyNote {return replyNote}
-        if showsSteeringHint {return Self.steeringHint}
         if kind == .project {
             if replyMode == nil {return L10n.text(.conversation,"conversationInput.canSend.text.6")}
             if !desktopReady {return L10n.text(.conversation,"conversationInput.canSend.text.7")}

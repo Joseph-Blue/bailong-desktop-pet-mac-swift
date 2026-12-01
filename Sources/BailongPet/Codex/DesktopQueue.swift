@@ -84,7 +84,7 @@ enum DesktopQueue {
         }
     }
 
-    static func prepare(thread:String,previousTurn:String,id:UUID,destination:@escaping () throws -> Destination,
+    static func prepare(thread:String,previousTurn:String,id:UUID,nextTurn:Bool,destination:@escaping () throws -> Destination,
                         isCurrent:@escaping () -> Bool,completion:@escaping (Result<Destination,Error>) -> Void) {
         func probe(_ pinned:Destination?) {
             guard isCurrent() else {return}
@@ -93,8 +93,12 @@ enum DesktopQueue {
                 let ready = candidate.flatMap { target in
                     Result {
                         guard !target.app.isTerminated else {throw PetFailure(message:L10n.text(.conversation,"desktopQueue.probe.message"))}
-                        try target.requireAvailableQueue(for:id)
-                        try DesktopHistoryReader.requireReplyConversation(thread,previousTurn:previousTurn,steering:false)
+                        let ownsWriter = try target.requireAvailableQueue(for:id)
+                        let mode = try DesktopHistoryReader.requireReplyConversation(thread,previousTurn:previousTurn,
+                                                                                    requiredMode:nextTurn ? nil : .start)
+                        if mode == .steer && !ownsWriter {
+                            throw PetFailure(message:L10n.text(.conversation,"desktopQueue.activeTurnOwner"))
+                        }
                         return target
                     }
                 }

@@ -168,13 +168,14 @@ struct AccentSwitchControl: NSViewRepresentable {
 }
 
 struct ChatSendButton: NSViewRepresentable {
+    let title: String
     let enabled: Bool
     let shortcut: String
     let font: NSFont
     let send: () -> Void
 
     func makeNSView(context: Context) -> ActionButton {
-        let button = ActionButton(L10n.text(.conversation, "chatViewLayout.configureSendButton.text"), send)
+        let button = ActionButton(title, send)
         button.image = NSImage(systemSymbolName: "arrow.up", accessibilityDescription: nil)
         button.imagePosition = .imageLeading
         button.extraHorizontalPadding = 24
@@ -185,6 +186,11 @@ struct ChatSendButton: NSViewRepresentable {
     }
     func updateNSView(_ button: ActionButton, context: Context) {
         if button.font != font { button.configureFlexible(font: font) }
+        if button.title != title {
+            button.title = title
+            button.invalidateIntrinsicContentSize()
+            button.needsDisplay = true
+        }
         button.isEnabled = enabled
         button.hoverHelp = shortcut
         button.callback = send

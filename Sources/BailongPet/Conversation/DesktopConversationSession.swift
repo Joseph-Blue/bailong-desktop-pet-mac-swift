@@ -125,9 +125,9 @@ final class DesktopConversationSession {
         desktopUnconfirmed.removeAll(); desktopReplyNotes.removeAll()
         desktopModelNotes.removeAll(); desktopModelChecked.removeAll(); desktopModelRequests.removeAll()
     }
-    func target(_ conversation:Conversation) -> (id:String,mode:DesktopReply.Mode,start:Date)? {
+    func target(_ conversation:Conversation,includingWaiting:Bool = false) -> (id:String,mode:DesktopReply.Mode,start:Date)? {
         if let live = observedTurns.first(where:{$0.threadID == conversation.threadID}) {
-            guard let mode = DesktopReply.mode(for:live.status) else {return nil}
+            guard let mode = DesktopReply.mode(for:live.status,includingWaiting:includingWaiting) else {return nil}
             return (live.turnID,mode,live.start)
         }
         // 读取未完成或失败时，不用旧历史中的执行状态开放插话。
@@ -163,17 +163,29 @@ final class DesktopConversationSession {
             self.onChange()
         }
     }
-    func submit(_ text:String,to conversation:Conversation,entry:ChatEntry) {
+    func submit(_ text:String,to conversation:Conversation,entry:ChatEntry,nextTurnAfter:String? = nil) {
         let key = conversation.key
         guard !isClosing(),canSend(),desktopSending[key] == nil,!desktopUnconfirmed.contains(key),
-              let thread = conversation.threadID,let target = target(conversation) else {return}
-        queuedAfterTurn.removeValue(forKey:key)
-        if preferences.projectSendChannel == .accessibility {
-            submitUsingAccessibility(text,to:conversation,entry:entry,thread:thread,turn:target.id)
+              let thread = conversation.threadID else {return}
+        let channel = preferences.projectSendChannel
+        let target = target(conversation,includingWaiting:nextTurnAfter != nil)
+        if let nextTurnAfter {
+            guard channel == .modern || channel == .core else {return}
+            guard target?.id == nextTurnAfter else {
+                desktopReplyNotes[key,default:[:]][.modern] = L10n.text(.conversation,"desktopConversationSession.submitQueued.message")
+                onChange(); return
+            }
+        }
+        guard let target else {return}
+        if channel == .modern || channel == .core {
+            guard nextTurnAfter != nil || target.mode == .start else {return}
+            queuedAfterTurn.removeValue(forKey:key)
+            submitQueued(text,to:conversation,entry:entry,thread:thread,previousTurn:target.id,nextTurn:nextTurnAfter != nil)
             return
         }
-        if [.modern, .core].contains(preferences.projectSendChannel) {
-            if target.mode == .start {submitQueued(text,to:conversation,entry:entry,thread:thread,previousTurn:target.id)}
+        queuedAfterTurn.removeValue(forKey:key)
+        if channel == .accessibility {
+            submitUsingAccessibility(text,to:conversation,entry:entry,thread:thread,turn:target.id)
             return
         }
         let request = UUID()
@@ -256,7 +268,7 @@ final class DesktopConversationSession {
             }
         }
     }
-    private func submitQueued(_ text:String,to conversation:Conversation,entry:ChatEntry,thread:String,previousTurn:String) {
+    private func submitQueued(_ text:String,to conversation:Conversation,entry:ChatEntry,thread:String,previousTurn:String,nextTurn:Bool) {
         let key = conversation.key, request = UUID()
         guard let threadID = UUID(uuidString:thread) else {
             desktopReplyNotes[key,default:[:]][.modern] = L10n.text(.conversation,"desktopConversationSession.submitQueued.text"); onChange(); return
@@ -271,8 +283,8 @@ final class DesktopConversationSession {
             guard let self,let conversation,isCurrent() else {return}
             do {
                 let destination = try result.get()
-                guard !destination.app.isTerminated,self.canSend(),let current = self.target(conversation),
-                      current.id == previousTurn,current.mode == .start else {
+                guard !destination.app.isTerminated,self.canSend(),let current = self.target(conversation,includingWaiting:nextTurn),
+                      current.id == previousTurn,nextTurn || current.mode == .start else {
                     throw PetFailure(message:L10n.text(.conversation,"desktopConversationSession.submitQueued.message"))
                 }
                 self.desktopSending[key]?.waitingForQueue = false
@@ -296,13 +308,20 @@ final class DesktopConversationSession {
             guard let self,let conversation,isCurrent(),self.preparing(key) else {return}
             self.failBeforeSend(conversation,stage:L10n.text(.conversation,"desktopConversationSession.submitQueued.text.4"),error:PetFailure(message:L10n.text(.conversation,"desktopConversationSession.submitQueued.message.2")))
         }
-        // 队列由桌面端共享；即使进程已运行，也要打开本次发送的会话才能在该页处理消息。
-        openForReply(conversation,thread:thread,request:request) { [weak self] _ in
+        let prepare = { [weak self] in
             guard let self else {return}
-            trace?.step(L10n.text(.conversation,"desktopConversationSession.self.text"))
             self.desktopReplyNotes[key,default:[:]][.modern] = L10n.text(.conversation,"desktopConversationSession.submitQueued.text.5"); self.onChange()
-            DesktopQueue.prepare(thread:thread,previousTurn:previousTurn,id:threadID,destination:self.queueDestination,
+            DesktopQueue.prepare(thread:thread,previousTurn:previousTurn,id:threadID,nextTurn:nextTurn,destination:self.queueDestination,
                                  isCurrent:isCurrent,completion:submitWhenReady)
+        }
+        if nextTurn {
+            // 执行中的原会话已由桌面端持有，可在后台投递。
+            prepare()
+        } else {
+            openForReply(conversation,thread:thread,request:request) { _ in
+                trace?.step(L10n.text(.conversation,"desktopConversationSession.self.text"))
+                prepare()
+            }
         }
     }
     private func applyQueueReceipt(_ result:Result<UUID,Error>,to key:String,thread:UUID,destination:DesktopQueue.Destination,

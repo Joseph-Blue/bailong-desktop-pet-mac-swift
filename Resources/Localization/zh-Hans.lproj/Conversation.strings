@@ -108,6 +108,7 @@
 "desktopQueue.queue" = "Codex 桌面端尚未打开消息队列。";
 "desktopQueue.running.message" = "请在一个 Codex 桌面端中打开原会话。";
 "desktopQueue.requireAvailableQueue.message" = "当前桌面端以外的进程正在使用这条会话的写入锁。";
+"desktopQueue.activeTurnOwner" = "Codex 桌面端未持有正在执行的会话，消息未入队。";
 "desktopQueue.probe.message" = "Codex 桌面端已退出。";
 "desktopQueue.wake.sent" = "已向 Codex 桌面端提交队列唤醒链接";
 "desktopQueue.wake.failed" = "队列唤醒链接投递失败 · ";
@@ -300,7 +301,8 @@
 "conversationInput.conversationKind.text.2" = "Codex 项目对话";
 "conversationInput.jumpToCodexTitle" = "跳转到 Codex";
 /* 参数 %1$@ = jumpToCodexTitle */
-"conversationInput.steeringHint" = "Codex 新版桌面端通信方式暂不支持插话，点击「%1$@」进入原会话。";
+"conversationInput.queueNextTurn" = "排到下一轮";
+"conversationInput.queueNextTurnHint" = "本轮继续执行，消息留到下一轮。";
 "conversationInput.canSend.text" = "历史只读：请在设置 → 高级导出原文件或重新读取";
 "conversationInput.canSend.text.2" = "请选择 Codex 项目对话";
 "conversationInput.canSend.text.3" = "正在发送…";
@@ -423,6 +425,7 @@
 "composerControls.update.text.5" = "\n速度档位：";
 "composerControls.update.text.6" = "正在读取 Codex 会话设置…";
 "composerControls.update.text.7" = "Codex 模型与推理强度，只读";
+"composerControls.hookModel" = "Codex 模型，只读";
 "composerControls.update.text.8" = "最近回复：";
 
 /* 历史窗口与回复 */

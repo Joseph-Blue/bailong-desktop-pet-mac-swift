@@ -129,7 +129,8 @@ enum DesktopHistoryReader {
         // 只用原会话、相同模型的记录补充缺失值，不借用全局默认值或其他会话。
         return try state.rows("SELECT reasoning_effort FROM threads WHERE id=? AND model=?",[thread,model]).first?["reasoning_effort"]
     }
-    static func requireReplyConversation(_ thread:String,previousTurn:String,steering:Bool) throws {
+    @discardableResult
+    static func requireReplyConversation(_ thread:String,previousTurn:String,requiredMode:DesktopReply.Mode?) throws -> DesktopReply.Mode {
         let root = ProcessInfo.processInfo.environment["CODEX_HOME"] ?? NSHomeDirectory()+"/.codex"
         let state = try ReadDatabase(root+"/state_5.sqlite")
         guard let row = try state.rows("SELECT id,rollout_path FROM threads WHERE id=? AND archived=0",[thread]).first else {
@@ -142,9 +143,11 @@ enum DesktopHistoryReader {
         let history = try ReadDatabase(root+"/thread_history_1.sqlite")
         let turns = try history.rows("SELECT turn_id,status FROM thread_turns WHERE thread_id=? ORDER BY started_at DESC LIMIT 1",[actual])
         guard let latest = turns.first,latest["turn_id"] == previousTurn,
-              DesktopReply.mode(for:latest["status"] ?? "") == (steering ? .steer : .start) else {
+              let mode = DesktopReply.mode(for:latest["status"] ?? "",includingWaiting:requiredMode == nil),
+              requiredMode == nil || requiredMode == mode else {
             throw PetFailure(message:L10n.text(.conversation,"desktopHistoryReader.requireReplyConversation.message.2"))
         }
+        return mode
     }
     static func readTitles(_ ids:[String]) throws -> [String:String] {
         guard !ids.isEmpty else {return [:]}

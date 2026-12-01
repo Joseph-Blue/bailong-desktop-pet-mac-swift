@@ -34,7 +34,8 @@ final class ChatComposer: NSObject {
     var onMode:(ConversationKind) -> Void = {_ in}, onSelect:(String) -> Void = {_ in}
     var onStop:() -> Void = {}, onCheck:() -> Void = {}
     var onOpenCodex:() -> Void = {}, onRetrySettings:() -> Void = {}
-    var onSubmit:() -> Void = {}, onFolder:() -> Void = {}, onNew:() -> Void = {}, onHistory:() -> Void = {}, onHide:() -> Void = {}
+    var onSubmit:(String?) -> Void = {_ in}
+    var onFolder:() -> Void = {}, onNew:() -> Void = {}, onHistory:() -> Void = {}, onHide:() -> Void = {}
     var onNewDefault:() -> Void = {}
     var onLayoutSizeChange:() -> Void = {}
     init(models:ChatModelSettings,preferences:PetPreferences = .shared) {
@@ -71,13 +72,16 @@ final class ChatComposer: NSObject {
                 restore?()
             },retry:{ [weak self] in self?.onRetrySettings() },history:{ [weak self] in self?.onHistory() },
             codex:{ [weak self] in self?.onOpenCodex() },stop:{ [weak self] in self?.onStop() },
-            check:{ [weak self] in self?.onCheck() },send:{ [weak self] in self?.onSubmit() }))
+            check:{ [weak self] in self?.onCheck() },send:{ [weak self] nextTurnAfter in self?.onSubmit(nextTurnAfter) }))
         host.frame = c.body.bounds
         host.autoresizingMask = [.width,.height]
         c.body.addSubview(host)
         composerEditor.onTextChange = { [weak self] in self?.updateLayout() }
         composerModel.onSummaryChange = { [weak self] in self?.updateLayout() }
-        composerEditor.send = { [weak self] in guard let self else{return}; self.onSubmit() }
+        composerEditor.send = { [weak self] in
+            guard let self else {return}
+            self.onSubmit(self.display.state.nextTurnAfter)
+        }
         NotificationCenter.default.addObserver(self,selector:#selector(closeButtonPreferenceChanged(_:)),
                                                name:PetPreferences.didChange,object:preferences)
         refreshCloseButtonPosition()
@@ -172,7 +176,7 @@ final class ChatComposer: NSObject {
         let width = min(availableScreen, max(540, min(model.naturalLayoutWidth, 640) + 112 + (display.state.showsModelRetry ? 100 : 0)))
         if display.width != width { display.width = width }
         let available = max(100,width-32-80-(display.state.showsModelRetry ? 100 : 0))
-        let note = display.state.showsSteeringHint ? "" : display.state.note
+        let note = display.state.note
         let eligible = display.state.conversation != nil && !note.contains(where: { $0.isNewline }) && !note.isEmpty
         let noteWidth = eligible ? ceil((note as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:11)]).width) + 4 : 0
         let layout = ModelSummaryLayout.arrange(available:available, statusWidth:noteWidth, desiredModelWidth:model.naturalLayoutWidth)
@@ -221,7 +225,7 @@ final class ChatComposer: NSObject {
         conversationPicker.setHoverHelp(state.conversation?.title) { [weak conversationPicker] in conversationPicker?.hasTruncatedTitle == true }
         conversationPicker.conversations = choices
         workspace.update(conversation:state.conversation,executing:state.executing,visible:composerVisible)
-        composerInheritedSettings.update(settings:state.modelSettings,conversation:state.conversation,notice:state.modelNote)
+        composerInheritedSettings.update(settings:state.modelSettings,conversation:state.conversation,notice:state.modelNote,hookModel:state.hookModel)
         setSend(enabled:state.canSend(models:composerModel.settings),help:preferences.sendShortcut.hint)
         updatePreview(state.conversation?.turns.max(by:{ $0.date < $1.date }))
     }

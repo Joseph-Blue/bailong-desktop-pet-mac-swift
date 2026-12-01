@@ -197,6 +197,31 @@ class Routing(unittest.TestCase):
         hub.take(event="error",thread=target,turn=later,clientRequest="interrupted")
         self.assertEqual(hook(target,later,"Stop"), "")
 
+    def test_hook_model_tracks_the_current_turn(self):
+        hub = self.port("hub")
+        hub.take(event="ready")
+        thread, turn, later = [str(uuid4()) for _ in range(3)]
+
+        def hook(turn, phase, **fields):
+            proc = self.invoke_hook(thread, turn, phase, **fields)
+            self.assertEqual(proc.wait(timeout=3), 0)
+
+        hook(None, "SessionStart", model="gpt-6.2-astra")
+        self.assertEqual(hub.take(event="session", thread=thread, turn=None)["model"], "gpt-6.2-astra")
+        hook(turn, "UserPromptSubmit", model="gpt-6.2-sol")
+        self.assertEqual(hub.take(event="session", thread=thread, turn=turn)["model"], "gpt-6.2-sol")
+        hook(turn, "PostToolUse", model="gpt-6.2-astra")
+        self.assertEqual(hub.take(event="sessionModel", thread=thread, turn=turn)["model"], "gpt-6.2-astra")
+        hook(turn, "Stop")
+        self.assertEqual(hub.take(event="session", thread=thread, turn=turn)["model"], "gpt-6.2-astra")
+
+        hook(later, "UserPromptSubmit", model=" ")
+        self.assertIsNone(hub.take(event="session", thread=thread, turn=later)["model"])
+        hook(turn, "PostToolUse", model="gpt-6.2-astra")
+        hook(later, "PostToolUse", model="gpt-6.2-sol")
+        snapshot = hub.take(event="sessionModel", thread=thread)
+        self.assertEqual((snapshot["turn"], snapshot["model"]), (later, "gpt-6.2-sol"))
+
     def test_mcp_two_hosts_and_cancel(self):
         hub = self.port("hub")
         hub.take(event="ready")

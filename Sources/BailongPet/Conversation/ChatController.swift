@@ -142,7 +142,9 @@ final class ChatController {
             TerminalMonitor.active?.write(.history,L10n.text(.conversation,"chatController.self.text.3"),.success)
             self.saveError = nil; RecoveryWindow.resolve("history-save"); self.refresh()
         }
-        ui.onSubmit = { [weak self] key,text,entry in self?.submit(text,to:key,entry:entry) }
+        ui.onSubmit = { [weak self] key,text,entry,nextTurnAfter in
+            self?.submit(text,to:key,entry:entry,nextTurnAfter:nextTurnAfter)
+        }
         ui.onStop = { [weak self] key in
             guard let self else {return}
             if let c = self.allConversations.first(where:{$0.key == key && $0.coreSidecar == true}) {self.petCore.stop(c)}
@@ -361,17 +363,18 @@ final class ChatController {
                 return state
             }
             if [.modern,.core].contains(pet.preferences.projectSendChannel) {
-                let target = desktopSession.target(conversation)
+                let target = desktopSession.target(conversation,includingWaiting:true)
                 state.modelNote = .viewInCodex
                 state.replyMode = target?.mode == .start ? .start : nil
+                state.nextTurnAfter = target?.mode == .steer ? target?.id : nil
                 state.desktopReady = true
-                state.requiresCodexForSteering = state.executing && conversation.threadID != nil
                 state.replyNote = desktopSession.replyNote(conversation.key,turnID:target?.id)
-                if state.requiresCodexForSteering && pet.preferences.projectSendChannel == .core {
-                    state.replyNote = "本轮尚未连上项目 Hook，可在原会话插话"
-                }
-                if state.replyNote == nil && !state.requiresCodexForSteering {
-                    state.replyNote = state.replyMode == .start ? L10n.text(.conversation,"chatController.inputState.text") : L10n.text(.conversation,"chatController.inputState.text.2")
+                if state.replyNote == nil {
+                    if state.nextTurnAfter != nil {
+                        state.replyNote = L10n.text(.conversation,"conversationInput.queueNextTurnHint")
+                    } else {
+                        state.replyNote = state.replyMode == .start ? L10n.text(.conversation,"chatController.inputState.text") : L10n.text(.conversation,"chatController.inputState.text.2")
+                    }
                 }
                 return state
             }
@@ -481,13 +484,19 @@ final class ChatController {
             purpose:.progress,personalizeTitle:false,animateHeading:timing.finished == nil,timing:timing,
             messageID:messageID,selectCard:select,isUserInput:true)
     }
-    func submit(_ text:String,to key:String,entry:ChatEntry) {
+    func submit(_ text:String,to key:String,entry:ChatEntry,nextTurnAfter:String? = nil) {
         guard !clearingWorkspace else {showError(L10n.text(.conversation,"chatController.submit.error"),PetFailure(message:L10n.text(.conversation,"chatController.submit.message"))); return}
         guard !store.isReadOnly else {pet.showSettings(section:.advanced); return}
-        guard let c = allConversations.first(where:{$0.key == key}),ui.targetKey(entry) == key else {return}
+        guard let c = allConversations.first(where:{$0.key == key}),ui.targetKey(entry) == key,
+              nextTurnAfter == nil || c.external else {return}
         let closeComposer = entry == .composer
         if c.external {
             guard !closing, running == nil, !petCore.hasSubmission(c) else {return}
+            if let nextTurnAfter {
+                guard c.coreSidecar != true else {return}
+                desktopSession.submit(text,to:c,entry:entry,nextTurnAfter:nextTurnAfter)
+                return
+            }
             if (c.coreSidecar == true || pet.preferences.projectSendChannel == .core),
                petCore.submit(text,to:c,entry:entry) {return}
             desktopSession.submit(text,to:c,entry:entry); return

@@ -55,7 +55,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     var onSyncTitle: (String) -> Void = {_ in}
     var onDelete: (String) -> Void = {_ in}
     var selected: String?
-    var onSelect: (String) -> Void = { _ in }, onSubmit: (String,String,ChatEntry) -> Void = { _,_,_ in }
+    var onSelect: (String) -> Void = { _ in }, onSubmit: (String,String,ChatEntry,String?) -> Void = { _,_,_,_ in }
     var onStop:(String) -> Void = {_ in}, onNew:(ChatEntry) -> Void = {_ in}, onFolder:(ChatEntry) -> Void = {_ in}
     var onNewDefault:(ChatEntry) -> Void = {_ in}
     var onComposerSelect:(String) -> Void = {_ in}, onMode:(ConversationKind) -> Void = {_ in}
@@ -92,7 +92,10 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         composer.title = ""; history.title = PetPreferences.productName+L10n.text(.conversation,"chatWindow.heading")
         for w in [composer as NSWindow,history] {w.isReleasedWhenClosed = false; w.delegate = self}
         history.contentMinSize = NSSize(width:760,height:600)
-        composerView.onSubmit = { [weak self] in guard let self else {return}; self.submit(self.composerEditor) }
+        composerView.onSubmit = { [weak self] nextTurnAfter in
+            guard let self else {return}
+            self.submit(self.composerEditor,nextTurnAfter:nextTurnAfter)
+        }
         composerView.onOpenWorkspace = { [weak self] url in self?.onOpenWorkspace(url) }
         composerView.onFolder = { [weak self] in self?.onFolder(.composer) }
         composerView.onNew = { [weak self] in self?.onNew(.composer) }
@@ -144,9 +147,9 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
             workspace:workspaceStatus, model:historyModel, inherited:inheritedSettings,
             match:{ [weak self] in self?.navigateMatch($0) }, page:{ [weak self] in self?.moveHistoryPage($0) },
             retry:{ [weak self] in self?.onRetrySettings(.history) }, stop:{ [weak self] in self?.stopTarget(.history) },
-            check:{ [weak self] in self?.checkTarget(.history) }, send:{ [weak self] in
+            check:{ [weak self] in self?.checkTarget(.history) }, send:{ [weak self] nextTurnAfter in
                 guard let self else {return}
-                self.submit(self.historyEditor)
+                self.submit(self.historyEditor,nextTurnAfter:nextTurnAfter)
             }))
         right.addSubview(host)
         host.translatesAutoresizingMaskIntoConstraints = false
@@ -154,7 +157,10 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
             host.leadingAnchor.constraint(equalTo:right.leadingAnchor),host.trailingAnchor.constraint(equalTo:right.trailingAnchor),
             host.bottomAnchor.constraint(equalTo:right.bottomAnchor)])
         historyEditor.onTextChange = { [weak self] in self?.resizeHistoryInput() }
-        historyEditor.send = { [weak self] in guard let self else{return}; self.submit(self.historyEditor) }
+        historyEditor.send = { [weak self] in
+            guard let self else {return}
+            self.submit(self.historyEditor,nextTurnAfter:self.inputStates[.history]?.nextTurnAfter)
+        }
         updateShortcuts()
         if !history.setFrameUsingName("BailongHistory") {
             if let screen = NSScreen.main {
@@ -241,7 +247,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         let model: ModelSummaryButton = detailState.actions.external ? inheritedSettings : historyModel
         let width = model.layoutWidth
         if width != detailState.modelWidth { detailState.modelWidth = width }
-        var titles = [L10n.text(.conversation,"chatViewLayout.configureSendButton.text")]
+        var titles = [ChatInputState.sendTitle(nextTurnAfter:detailState.actions.nextTurnAfter)]
         if let stop = detailState.actions.stopTitle { titles.append(stop) }
         if detailState.actions.check { titles.append(L10n.text(.conversation,"chatWindow.button.3")) }
         if detailState.actions.canRetry { titles.append(L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle")) }
@@ -361,11 +367,11 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     @objc private func revealFolder() {onRevealFolder()}
     func clearFailure() {composerView.clearFailure()}
     func showFailure(_ failure:AppFailure,restore:@escaping () -> Void) {composerView.showFailure(failure,busy:busy,restore:restore)}
-    func submit(_ editor:MessageEditor) {
+    func submit(_ editor:MessageEditor,nextTurnAfter:String? = nil) {
         let entry:ChatEntry = editor === composerEditor ? .composer : .history
         guard let state = inputStates[entry],state.canSend(models:modelSettings(entry)),let key = state.conversation?.key else {return}
         let text = editor.string.trimmingCharacters(in:.whitespacesAndNewlines)
-        if !text.isEmpty {onSubmit(key,text,entry)}
+        if !text.isEmpty {onSubmit(key,text,entry,nextTurnAfter)}
     }
     @discardableResult func clearSubmittedDraft(key:String,fromComposer:Bool,text:String) -> Bool {
         let entry:ChatEntry = fromComposer ? .composer : .history
@@ -392,7 +398,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         self.selected = selected.key; self.busy = historyState.runningTitle != nil
         let historyVisible = history.isVisible && !history.isMiniaturized
         if historyVisible {order.update(conversationSource)}
-        inheritedSettings.update(settings:historyState.modelSettings,conversation:selected,notice:historyState.modelNote)
+        inheritedSettings.update(settings:historyState.modelSettings,conversation:selected,notice:historyState.modelNote,hookModel:historyState.hookModel)
         refreshList()
         if detailState.title != selected.title { detailState.title = selected.title }
         let help = selected.kind.title+L10n.format(.conversation,"chatWindow.refresh.text",String(describing:selected.turns.count))+selected.title
@@ -413,7 +419,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         let title = L10n.text(.conversation, historyState.desktopPreparing ? "chatWindow.refresh.heading" : historyState.stopping ? "chatWindow.refresh.heading.2" : "chatWindow.button.2")
         let actions = HistoryDetailState.Actions(external:selected.external,canRetry:selected.external && historyState.showsModelRetry,
             retryEnabled:!historyState.sending,stopTitle:historyState.ownsRunningTask || historyState.desktopPreparing ? title : nil,
-            stopEnabled:!historyState.stopping,check:historyState.unconfirmed,steering:historyState.showsSteeringHint)
+            stopEnabled:!historyState.stopping,check:historyState.unconfirmed,nextTurnAfter:historyState.nextTurnAfter)
         if detailState.actions != actions { detailState.actions = actions }
         if detailState.status != historyState.historyNote { detailState.status = historyState.historyNote }
         let helpText = historyState.replyNote ?? historyState.historyNote

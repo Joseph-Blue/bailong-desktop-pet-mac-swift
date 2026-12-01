@@ -14,6 +14,7 @@ final class PetCoreSessions {
     struct Route {
         let pipe: CorePipe, thread: String, turn: String?
         let active: Bool, sidecar: Bool, writable: Bool
+        var model: String?
     }
     private struct Submission {
         let pipe: CorePipe, request: String, key: String, text: String, entry: ChatEntry
@@ -145,15 +146,19 @@ final class PetCoreSessions {
             state.replyNote = state.sending ? "正在恢复独立会话…" : notes[c.key] ?? "发送后继续这条独立会话"
             return true
         }
-        if waitingForCurrentHook(r) && !hasSubmission(c) {
-            state.executing = true; state.desktopReady = true; state.modelNote = .viewInCodex
-            state.replyNote = "正在等原会话的本轮 Hook，可在 Codex 窗口插话"
+        let waitingForHook = waitingForCurrentHook(r)
+        state.hookModel = waitingForHook ? nil : r.model
+        let coreSending = submissions[thread] != nil
+        if waitingForHook && r.writable && !coreSending {return false}
+        state.executing = waitingForHook || r.active; state.ownsRunningTask = r.sidecar && r.active
+        state.desktopReady = true; state.modelNote = .viewInCodex
+        state.sending = coreSending || state.sending
+        state.replyMode = r.writable && !waitingForHook ? (r.active ? .steer : .start) : nil
+        if !r.sidecar && !coreSending, state.sending || state.unconfirmed || notes[c.key] == nil,
+           let note = chat.desktopSession.replyNote(c.key,turnID:r.turn) {
+            state.replyNote = note
             return true
         }
-        state.executing = r.active; state.ownsRunningTask = r.sidecar && r.active
-        state.desktopReady = true; state.modelNote = .viewInCodex
-        state.sending = submissions[thread] != nil || chat.desktopSession.sending(c.key)
-        state.replyMode = r.writable ? (r.active ? .steer : .start) : nil
         state.replyNote = notes[c.key] ?? (r.sidecar ? (r.active ? "插话会送进当前轮次" : "发送给独立会话")
             : !r.writable ? "此会话使用另一份 Codex 数据目录" : r.active ? "补话会在工具结束或本轮收尾时交给 Codex" : "发送到原会话队列")
         return true
@@ -207,6 +212,10 @@ final class PetCoreSessions {
         guard let r = routes[thread], r.pipe === pipe, let c = conversation(thread) else {return}
         switch event {
         case "closed": forgetRoute(r,reason:"会话已关闭")
+        case "sessionModel":
+            guard !r.sidecar, let turn = f["turn"] as? String, turn == r.turn,
+                  let model = f["model"] as? String else {return}
+            routes[thread]?.model = model
         case "message":
             guard r.sidecar, let turn = c.turns.last(where:{$0.id == f["turn"] as? String}),
                   let text = f["text"] as? String else {return}
@@ -259,7 +268,8 @@ final class PetCoreSessions {
         }
         let active = f["active"] as? Bool == true, turnID = f["turn"] as? String, phase = f["phase"] as? String
         let previous = routes[thread]
-        let r = Route(pipe:pipe,thread:thread,turn:turnID,active:active,sidecar:sidecar,writable:f["reply"] as? Bool == true)
+        let r = Route(pipe:pipe,thread:thread,turn:turnID,active:active,sidecar:sidecar,
+                      writable:f["reply"] as? Bool == true,model:sidecar ? nil : f["model"] as? String)
         routes[thread] = r
         if previous?.turn != turnID || previous?.active != active {notes[c.key] = nil}
         if sidecar, let turnID, phase != "ready" {

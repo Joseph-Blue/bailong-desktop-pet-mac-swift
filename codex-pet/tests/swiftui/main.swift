@@ -14,6 +14,12 @@ func waitFor(_ message:String, _ condition:() -> Bool) {
     while !condition(), Date() < end {RunLoop.main.run(until:Date().addingTimeInterval(0.01))}
     precondition(condition(), message)
 }
+func controls(in window:NSWindow) -> [NSView] {
+    func descendants(_ view:NSView) -> [NSView] {[view] + view.subviews.flatMap(descendants)}
+    guard let content = window.contentView else {return []}
+    content.layoutSubtreeIfNeeded()
+    return descendants(content)
+}
 @discardableResult func hook(_ event:String,_ thread:String,_ turn:String,_ props:[String:Any] = [:]) throws -> String {
     let p = Process(), input = Pipe(), output = Pipe()
     p.executableURL = PetCoreSessions.binary; p.arguments = ["hook"]
@@ -27,12 +33,21 @@ func waitFor(_ message:String, _ condition:() -> Bool) {
     return String(decoding:output.fileHandleForReading.readDataToEndOfFile(),as:UTF8.self)
 }
 waitFor("核心未监听"){PetCoreMonitor.shared.status == "正在监听项目 Hook"}
-let a = UUID().uuidString, b = UUID().uuidString, turn = UUID().uuidString
-try hook("UserPromptSubmit",a,turn,["prompt":"测试对话 A"])
+let a = UUID().uuidString, b = UUID().uuidString, turn = UUID().uuidString, model = "gpt-6.2-sol"
+try hook("UserPromptSubmit",a,turn,["prompt":"测试对话 A","model":model])
 try hook("UserPromptSubmit",b,UUID().uuidString,["prompt":"测试对话 B"])
 waitFor("两个原对话应同时出现"){chat.store.conversations.filter{$0.threadID == a || $0.threadID == b}.count == 2}
 let first = chat.store.conversations.first{$0.threadID == a}!, second = chat.store.conversations.first{$0.threadID == b}!
 chat.selectConversation(first.key,entry:.composer)
+chat.selectConversation(first.key,entry:.history)
+let windows: [(ChatEntry,NSWindow,MessageEditor)] = [(.composer,chat.ui.composer,chat.ui.composerEditor),
+                                                    (.history,chat.ui.history,chat.ui.historyEditor)]
+waitFor("项目模型应在两个输入栏显示") {
+    chat.ui.prepareComposer()
+    return windows.allSatisfy { _,window,_ in
+        controls(in:window).contains {($0 as? ChatReadOnlyModelField)?.title == ModelPresentation.name(model)}
+    }
+}
 chat.ui.composerEditor.string = "从桌宠补一句"
 chat.ui.submit(chat.ui.composerEditor)
 precondition(chat.petCore.isBusy(first))
@@ -52,6 +67,34 @@ chat.ui.submit(chat.ui.historyEditor)
 waitFor("队列回执应清除历史窗口原稿"){chat.ui.historyEditor.string.isEmpty}
 let delivered = try String(contentsOf:testRoot.appendingPathComponent("queue-delivery"),encoding:.utf8)
 precondition(delivered.contains(a) && delivered.contains("通过历史窗口排队"))
+
+let nextTurnAfter = UUID().uuidString
+chat.desktopSession.observedTurns = [ObservedDesktopTurn(key:second.key,threadID:b,turnID:nextTurnAfter,
+    status:"waitingForApproval",start:Date(),end:nil,title:second.title,activity:nil,connectionFailed:false,directory:testRoot.path,fileEdits:[])]
+chat.selectConversation(second.key,entry:.composer)
+chat.selectConversation(second.key,entry:.history)
+let submit = chat.ui.onSubmit
+var queuedEntries = [ChatEntry]()
+chat.ui.onSubmit = { key,text,entry,after in
+    precondition(key == second.key && text == "验证排到下一轮" && after == nextTurnAfter)
+    queuedEntries.append(entry)
+}
+for (_,window,editor) in windows {
+    editor.string = "验证排到下一轮"
+    var action: ActionButton?
+    waitFor("应提供已启用的排到下一轮按钮") {
+        chat.ui.prepareComposer()
+        action = controls(in:window).compactMap {$0 as? ActionButton}.first {
+            $0.title == ChatInputState.sendTitle(nextTurnAfter:nextTurnAfter) && $0.isEnabled
+        }
+        return action != nil
+    }
+    action?.invokeCallback()
+}
+precondition(queuedEntries == [.composer,.history])
+chat.ui.onSubmit = submit
+chat.desktopSession.observedTurns = []
+
 let mcp = CorePipe(PetCoreSessions.binary,["mcp"])
 var mcpAnswer: String?
 try mcp.run(receive:{ frame in
@@ -82,4 +125,4 @@ waitFor("停止原轮"){saved.turns.last?.status == "interrupted"}
 chat.store.finish()
 let disk = try HistoryStore(directory:Paths.data)
 precondition(disk.conversations.first {$0.threadID == saved.threadID}?.coreSidecar == true)
-print("通过：临时输入补话、跨会话草稿、气泡答复、历史入队、气泡问卷回执、独立会话恢复、插话、停止与重启身份")
+print("通过：临时输入和历史的模型栏与忙时排队入口、同轮补话、跨会话草稿、气泡答复、历史入队、气泡问卷回执、独立会话恢复、插话、停止与重启身份")

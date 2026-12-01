@@ -3,8 +3,8 @@ import Foundation
 // 普通回复由桌面端原会话处理；不复用桌宠内置任务的人格、模型及权限参数。
 enum DesktopReply {
     enum Mode {case start, steer}
-    static func mode(for status:String) -> Mode? {
-        if ["inProgress","running"].contains(status) {return .steer}
+    static func mode(for status:String,includingWaiting:Bool = false) -> Mode? {
+        if ["inProgress","running"].contains(status) || (includingWaiting && activeStatuses.contains(status)) {return .steer}
         if TaskOutcome.terminalStatuses.contains(status) {return .start}
         return nil
     }
@@ -144,7 +144,7 @@ enum DesktopReply {
                     throw ConnectionPending(underlying:error)
                 }
                 // 紧接发送前重新检查数据库，仅投影身份与状态，不读取对话或凭证。
-                try DesktopHistoryReader.requireReplyConversation(thread,previousTurn:previousTurn,steering:mode == .steer)
+                try DesktopHistoryReader.requireReplyConversation(thread,previousTurn:previousTurn,requiredMode:mode)
                 DispatchQueue.main.async {onConnected()}
                 let messageID = UUID().uuidString
                 let request:[String:Any] = ["threadId":thread,"clientUserMessageId":messageID,
