@@ -44,7 +44,7 @@ final class TextInputFocusRing: NSView {
             for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
                 center.addObserver(self, selector:#selector(updateFocus), name:name, object:window)
             }
-            center.addObserver(self, selector:#selector(updateColor), name:NSColor.systemColorsDidChangeNotification, object:nil)
+            center.addObserver(self, selector:#selector(updateColor), name:AppAccent.didChange, object:nil)
         }
         updateFocus()
     }
@@ -111,7 +111,8 @@ final class TextInputFocusRing: NSView {
         let stroke = NSBezierPath(roundedRect:rect.insetBy(dx:-outset,dy:-outset),
                                   xRadius:radius+outset,yRadius:radius+outset)
         stroke.lineWidth = 3 + inside
-        NSColor.keyboardFocusIndicatorColor.setStroke()
+        let color = AppAccent.selection == "system" ? NSColor.keyboardFocusIndicatorColor : AppAccent.foregroundColor
+        color.setStroke()
         stroke.stroke()
     }
 

@@ -80,7 +80,11 @@ final class ActionButton: NSButton {
         else if !contentFilters.isEmpty {contentFilters = []}
         isBordered = semanticColor == nil && !(prominent && keepsAccentWhenInactive); invalidateIntrinsicContentSize(); needsDisplay = true
     }
-    override func viewDidChangeEffectiveAppearance() {super.viewDidChangeEffectiveAppearance(); needsDisplay = true}
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if !contentFilters.isEmpty {NativeAccentTint.apply(to:self)}
+        needsDisplay = true
+    }
     override func draw(_ dirtyRect: NSRect) {
         guard semanticColor != nil || prominent && keepsAccentWhenInactive else {super.draw(dirtyRect); return}
         let color:NSColor, foreground:NSColor
@@ -88,7 +92,7 @@ final class ActionButton: NSButton {
             // 实色浅底，文字随系统外观提高对比；不依赖背景玻璃或仅靠颜色区分。
             let fill = NSColor.controlBackgroundColor.blended(withFraction:isHighlighted ? 0.26 : isEnabled && hovering ? 0.20 : 0.13,of:semanticColor) ?? .controlBackgroundColor
             color = fill.withAlphaComponent(isEnabled ? 1 : 0.45)
-            foreground = isEnabled ? semanticColor.blended(withFraction:0.35,of:.labelColor) ?? .labelColor : .disabledControlTextColor
+            foreground = isEnabled ? AppAccent.foregroundColor(semanticColor,for:effectiveAppearance,backgroundColor:fill) : .disabledControlTextColor
         } else if !isEnabled {
             color = NSColor.controlBackgroundColor.blended(withFraction:0.13,of:AppAccent.color) ?? .controlBackgroundColor
             foreground = .disabledControlTextColor

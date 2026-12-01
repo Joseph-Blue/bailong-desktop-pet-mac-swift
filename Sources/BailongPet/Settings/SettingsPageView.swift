@@ -101,7 +101,7 @@ struct SettingsField<Control: View>: View {
 
 struct SettingsFieldStyle: LabeledContentStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .sliderAxis, spacing: 24) {
+        HStack(alignment: .center, spacing: 24) {
             configuration.label.frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
             configuration.content
         }
@@ -125,13 +125,6 @@ private struct SettingsFieldTitle: View {
     }
 }
 
-private extension VerticalAlignment {
-    enum SliderAxis: AlignmentID {
-        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat { dimensions[VerticalAlignment.center] }
-    }
-    static let sliderAxis = VerticalAlignment(SliderAxis.self)
-}
-
 private struct SettingsSliderRow<Field: View>: View {
     let unit: String
     let slider: AccentSlider
@@ -139,12 +132,12 @@ private struct SettingsSliderRow<Field: View>: View {
     @ViewBuilder let field: () -> Field
 
     var body: some View {
-        HStack(alignment: .sliderAxis, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             field().labelsHidden().monospacedDigit().multilineTextAlignment(.trailing).frame(width: 54)
             Text(unit).font(.caption).foregroundStyle(.secondary).fixedSize()
                 .frame(minWidth: 24, alignment: .leading).accessibilityHidden(unit.isEmpty)
             VStack(spacing: 2) {
-                slider.alignmentGuide(.sliderAxis) { $0[VerticalAlignment.center] }
+                slider
                 if let limits {
                     HStack {
                         Text(limits.lower)
@@ -237,8 +230,15 @@ struct SettingsChoice: View {
         } else {
             Picker(title, selection: $selection) {
                 ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
-            }.labelsHidden().frame(maxWidth: width)
+            }.settingsPopUp(maxWidth: width)
         }
+    }
+}
+
+extension View {
+    func settingsPopUp(maxWidth: CGFloat) -> some View {
+        pickerStyle(.menu).labelsHidden()
+            .frame(maxWidth: maxWidth, alignment: .trailing)
     }
 }
 

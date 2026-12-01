@@ -17,7 +17,7 @@ struct PerformanceSettingsView: View {
                     Text(settingsText("settingsWindow.animationFPSLimit.option.full")).tag("full")
                     Text(verbatim: "20 FPS").tag("20")
                     Text(verbatim: "15 FPS").tag("15")
-                }.labelsHidden().frame(maxWidth: 190)
+                }.settingsPopUp(maxWidth: 190)
             }
             toggle("search.add.text.90", "preloadWholeAnimation", "settingsWindow.preloadWholeAnimation.detail")
             if !preferences.bool("preloadWholeAnimation") {

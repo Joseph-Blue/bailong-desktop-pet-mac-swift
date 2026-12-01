@@ -33,7 +33,7 @@ struct WorkspaceSummaryView: View {
                     .buttonStyle(.plain).alignSymbol(to: headingFont).accessibilityLabel(L10n.text(.workspace,"status.settings"))
             }
             if let snapshot {
-                if let failure { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
+                if let failure { Text(failure).foregroundStyle(Color(nsColor: StatusTextColor.orange)).textSelection(.enabled) }
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                     GridRow {
                         caption("status.metadata.text")

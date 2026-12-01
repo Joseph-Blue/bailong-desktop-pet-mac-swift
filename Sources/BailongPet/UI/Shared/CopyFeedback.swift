@@ -39,7 +39,7 @@ final class CopyFeedback:NSObject {
         if originalPosition != .imageOnly {button.title = status}
         if originalImage != nil {
             button.image = NSImage(systemSymbolName:success ? "checkmark" : "exclamationmark.triangle",accessibilityDescription:status)
-            button.contentTintColor = success ? .systemGreen : .systemOrange
+            button.contentTintColor = success ? StatusTextColor.green : StatusTextColor.orange
         }
         button.imagePosition = originalPosition
         button.hoverHelp = success ? (originalPosition == .imageOnly ? status : nil) : L10n.text(.app,"copyFeedback.copyValue.text.3")

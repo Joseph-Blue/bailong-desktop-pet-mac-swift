@@ -50,10 +50,10 @@ enum CodeBlockRendering {
         for match in regex.matches(in:code,range:NSRange(location:0,length:ns.length)) {
             let token = ns.substring(with:match.range), color:NSColor?
             if token.hasPrefix("//") || token.hasPrefix("/*") || (hashComments && token.hasPrefix("#")) {color = .secondaryLabelColor}
-            else if token.hasPrefix("\"") || token.hasPrefix("'") || token.hasPrefix("`") {color = .systemGreen}
-            else if keywords.contains(token.lowercased()) {color = .systemPink}
-            else if token.first?.isNumber == true {color = .systemOrange}
-            else if NSMaxRange(match.range) < ns.length,ns.substring(from:NSMaxRange(match.range)).drop(while:{$0 == " "}).first == "(" {color = .systemPurple}
+            else if token.hasPrefix("\"") || token.hasPrefix("'") || token.hasPrefix("`") {color = StatusTextColor.green}
+            else if keywords.contains(token.lowercased()) {color = StatusTextColor.pink}
+            else if token.first?.isNumber == true {color = StatusTextColor.orange}
+            else if NSMaxRange(match.range) < ns.length,ns.substring(from:NSMaxRange(match.range)).drop(while:{$0 == " "}).first == "(" {color = StatusTextColor.purple}
             else {color = nil}
             if let color {result.addAttribute(.foregroundColor,value:color,range:match.range)}
         }

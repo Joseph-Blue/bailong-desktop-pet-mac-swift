@@ -51,7 +51,7 @@ struct GeneralSettingsView: View {
                     if !saved.isEmpty && !screens.contains(where: { PetPreferences.displayID($0) == saved }) {
                         Text(settingsText("settingsWindow.refreshDisplays.text")).tag(saved)
                     }
-                }.labelsHidden().frame(maxWidth: 190)
+                }.settingsPopUp(maxWidth: 190)
             }
         } header: { header("search.add.text.13", "display") }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
@@ -61,7 +61,7 @@ struct GeneralSettingsView: View {
             SettingsField(title: BrowserSearchEngine.settingTitle, detail: settingsText("settingsWindow.general.text.16")) {
                 Picker(BrowserSearchEngine.settingTitle, selection: preferences.choiceBinding(BrowserSearchEngine.key)) {
                     ForEach(BrowserSearchEngine.options, id: \.0) { item in Text(item.1).tag(item.0) }
-                }.labelsHidden().frame(maxWidth: 190)
+                }.settingsPopUp(maxWidth: 190)
             }
         } header: { SettingsGroupHeading(BrowserSearchEngine.group, systemImage: "magnifyingglass") }
         Section {

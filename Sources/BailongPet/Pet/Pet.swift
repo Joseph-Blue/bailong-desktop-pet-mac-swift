@@ -259,7 +259,7 @@ final class PetController: NSObject, NSMenuDelegate {
         startup.contentView = NSHostingView(rootView: VStack(alignment: .leading, spacing: 12) {
             Text(loadingTitle)
             ProgressView().progressViewStyle(.linear)
-        }.padding(24).frame(width: 440, height: 108))
+        }.padding(24).frame(width: 440, height: 108).modifier(PetAccentTint()))
         startup.center(); if !hidden {startup.orderFrontRegardless()}; self.startup = startup
         play(catalog.idle, "idle")
         updateDiagnostics()

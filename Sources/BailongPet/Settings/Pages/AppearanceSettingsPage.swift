@@ -75,7 +75,10 @@ struct AppearanceSettingsPage: View {
                     NSImage(systemSymbolName: key == "system" ? "circle.lefthalf.filled" : key == "light" ? "sun.max" : "moon", accessibilityDescription: nil)
                 }.fixedSize()
             }
-            SettingsField(title: title("appearanceMode.title.2")) { palette }
+            let accent = preferences.string("accentStyle")
+            SettingsField(title: title("appearanceMode.title.2"), detail: AppAccent.choices.first { $0.0 == accent }?.1) {
+                palette
+            }
             if preferences.string("accentStyle") == "custom" {
                 let custom = title("render.text.2")
                 SettingsField(title: custom) {
@@ -139,25 +142,39 @@ struct AppearanceSettingsPage: View {
         }
     }
     private var palette: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 32, maximum: 38), spacing: 2)], alignment: .trailing, spacing: 4) {
-            ForEach(AppAccent.choices, id: \.0) { key, name in
+        let choices = AppAccent.choices
+        let middle = (choices.count + 1) / 2
+        return ViewThatFits(in: .horizontal) {
+            swatches(choices[...])
+            VStack(alignment: .trailing, spacing: 4) {
+                swatches(choices.prefix(middle))
+                swatches(choices.dropFirst(middle))
+            }
+        }.layoutPriority(1)
+    }
+
+    private func swatches(_ choices: ArraySlice<(String, String)>) -> some View {
+        HStack(spacing: 4) {
+            ForEach(choices, id: \.0) { key, name in
                 let selected = preferences.string("accentStyle") == key
+                let color = AppAccent.color(for: key)
                 Button {
                     preferences.set(key, for: "accentStyle")
                 } label: {
-                    VStack(spacing: 3) {
-                        ZStack {
-                            if key == "system" {
-                                Circle().fill(AngularGradient(colors: [.red,.orange,.yellow,.green,.cyan,.blue,.purple,.red], center: .center))
-                            } else { Circle().fill(Color(nsColor: AppAccent.color(for: key))) }
-                            if key == "custom" { Image(systemName: "paintpalette").foregroundStyle(.white) }
-                        }.frame(width: 23, height: 23)
-                        .overlay { if selected { Circle().strokeBorder(Color(nsColor: AppAccent.color), lineWidth: 2).padding(-3) } }
-                        Text(name).font(.system(size: 9)).opacity(selected ? 1 : 0)
-                    }.padding(.vertical, 3)
+                    ZStack {
+                        if key == "system" {
+                            Circle().fill(AngularGradient(colors: [.red,.orange,.yellow,.green,.cyan,.blue,.purple,.red], center: .center))
+                        } else { Circle().fill(Color(nsColor: color)) }
+                        if key == "custom" {
+                            Image(systemName: "paintpalette").foregroundStyle(Color(nsColor: AppAccent.textColor(on: color)))
+                        }
+                    }.frame(width: 23, height: 23)
+                    .padding(3)
+                    .overlay { if selected { Circle().strokeBorder(Color(nsColor: AppAccent.foregroundColor), lineWidth: 2) } }
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain).help(name).accessibilityLabel(name).accessibilityAddTraits(selected ? .isSelected : [])
             }
-        }.frame(maxWidth: 405)
+        }.fixedSize()
     }
 }
 

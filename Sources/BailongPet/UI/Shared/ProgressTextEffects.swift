@@ -258,7 +258,7 @@ enum TaskActivityAppearance {
             icon.textColor = color
         }
         icon.operationIcon.contentTintColor = activity?.kind == .status || activity?.kind == .attention ? color : icon.textColor
-        icon.resultIcon.contentTintColor = activity?.outcome == .declined ? .systemOrange : .systemRed
+        icon.resultIcon.contentTintColor = activity?.outcome == .declined ? StatusTextColor.orange : StatusTextColor.red
         if visible && activity?.statusSymbol == "wifi.exclamationmark" && ProgressTextEffects.enabled {
             icon.operationIcon.wantsLayer = true
             if icon.operationIcon.layer?.animation(forKey:"connectionBreathing") == nil {

@@ -97,18 +97,31 @@ enum AppAccent {
         let adjusted = components.map {encoded($0+(target-$0)*fraction)}
         return NSColor(srgbRed:adjusted[0],green:adjusted[1],blue:adjusted[2],alpha:1)
     }
-    // 用户图三：每个色点中心 19×19 区域的 RGB 众数，排除边缘、双环与阴影。
-    static let paletteRGB: [String:(Int,Int,Int)] = [
-        "blue":(0,122,255), "purple":(149,61,150), "pink":(247,79,158), "red":(224,56,62),
-        "orange":(247,130,27), "yellow":(255,199,38), "green":(98,186,70), "gray":(152,152,152)
+    // 浅色沿用原有取样，深色按 macOS 27.2.1 的 controlAccentColor 采样。
+    private static let presets: [String:NSColor] = [
+        "blue": sampled(0x007AFF), "purple": sampled(0x953D96, dark: 0xA550A7),
+        "pink": sampled(0xF74F9E), "red": sampled(0xE0383E, dark: 0xFF5257),
+        "orange": sampled(0xF7821B), "yellow": sampled(0xFFC726, dark: 0xFFC600),
+        "green": sampled(0x62BA46), "gray": sampled(0x989898, dark: 0x8C8C8C)
     ]
+    private static func sampled(_ light: Int, dark: Int? = nil) -> NSColor {
+        func srgb(_ hex: Int) -> NSColor {
+            NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+                    blue: CGFloat(hex & 255) / 255, alpha: 1)
+        }
+        let lightColor = srgb(light)
+        guard let dark else { return lightColor }
+        let darkColor = srgb(dark)
+        return NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? darkColor : lightColor
+        }
+    }
     static func color(for key:String) -> NSColor {
         if key == "system" {return .controlAccentColor}
         if key == "custom", let rgb = SettingsStorage.defaults.array(forKey:"accentRGB") as? [Double], rgb.count == 3 {
             return NSColor(srgbRed:rgb[0],green:rgb[1],blue:rgb[2],alpha:1)
         }
-        let rgb = paletteRGB[key] ?? paletteRGB["purple"]!
-        return NSColor(srgbRed:Double(rgb.0)/255,green:Double(rgb.1)/255,blue:Double(rgb.2)/255,alpha:1)
+        return presets[key] ?? presets["purple"]!
     }
     static func select(_ key: String) {
         SettingsStorage.defaults.set(key,forKey:"accentStyle")
@@ -117,7 +130,9 @@ enum AppAccent {
     static func selectionColor(for appearance: NSAppearance) -> NSColor {
         guard appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua else {return color}
         // 选中背景独立加深，不改变文字用色。
-        return color.blended(withFraction:0.18,of:.black) ?? color
+        var fill = color
+        appearance.performAsCurrentDrawingAppearance { fill = fill.blended(withFraction:0.18,of:.black) ?? fill }
+        return fill
     }
     static func setCustom(_ color: NSColor) {
         guard let rgb = color.usingColorSpace(.sRGB) else {return}
@@ -126,7 +141,6 @@ enum AppAccent {
     }
 }
 
-// 保留原生表格行、交替行底色与失焦选区，只给活跃选区应用用户选色。
 enum StatusTextColor {
     static let red = adaptive(.systemRed)
     static let amber = adaptive(NSColor(srgbRed:1,green:0.75,blue:0,alpha:1))
@@ -136,25 +150,19 @@ enum StatusTextColor {
     static let blue = adaptive(.systemBlue)
     static let teal = adaptive(.systemTeal)
     static let purple = adaptive(.systemPurple)
+    static let pink = adaptive(.systemPink)
     static let secondary = NSColor(name:nil) {appearance in
         guard appearance.bestMatch(from:[.aqua,.darkAqua]) != .darkAqua else {return .secondaryLabelColor}
         var base = NSColor.labelColor
         appearance.performAsCurrentDrawingAppearance {
             base = NSColor.labelColor.withAlphaComponent(1).blended(withFraction:0.28,of:.windowBackgroundColor)!
         }
-        return lightForeground(base,for:appearance)
+        return AppAccent.foregroundColor(base,for:appearance,backgroundColor:AppAppearance.bubbleTextBackground)
     }
     private static func adaptive(_ base:NSColor) -> NSColor {
         NSColor(name:nil) {appearance in
-            guard appearance.bestMatch(from:[.aqua,.darkAqua]) != .darkAqua else {return base}
-            return lightForeground(base,for:appearance)
+            AppAccent.foregroundColor(base,for:appearance,backgroundColor:AppAppearance.bubbleTextBackground)
         }
-    }
-    private static func lightForeground(_ base:NSColor,for appearance:NSAppearance) -> NSColor {
-        // 普通材质按实色底计算；仅有效玻璃状态保留一档加深，不让旧系统也套用玻璃基准。
-        let usesGlass = PetPreferences.shared.usesGlass && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let background:NSColor = usesGlass ? NSColor(srgbRed:0.84,green:0.84,blue:0.84,alpha:1) : .windowBackgroundColor
-        return AppAccent.foregroundColor(base,for:appearance,backgroundColor:background)
     }
 }
 

@@ -128,7 +128,7 @@ private struct RecoveryView: View {
         VStack(alignment:.leading,spacing:15) {
             if let report = model.report {
                 HStack(alignment:.top,spacing:12) {
-                    Image(systemName:"exclamationmark.triangle").font(.title).foregroundStyle(.red)
+                    Image(systemName:"exclamationmark.triangle").font(.title).foregroundStyle(Color(nsColor:StatusTextColor.red))
                         .accessibilityLabel(L10n.text(.diagnostics,"recovery.icon"))
                     VStack(alignment:.leading,spacing:5) {
                         Text(report.title).font(.title3.bold())

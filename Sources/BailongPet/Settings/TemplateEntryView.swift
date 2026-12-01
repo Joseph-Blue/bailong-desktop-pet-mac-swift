@@ -63,7 +63,7 @@ struct TemplateEntryView: View {
                 .buttonStyle(.borderless).foregroundStyle(.secondary).disabled(displayed.isEmpty)
                 .accessibilityLabel(settingsText("settingsForm.clear") + title)
             Text("\(length)/\(limit)").font(.caption.monospacedDigit())
-                .foregroundStyle(length >= limit ? Color.red : Color.secondary).frame(width: 48,alignment:.trailing)
+                .foregroundStyle(length >= limit ? Color(nsColor: StatusTextColor.red) : .secondary).frame(width: 48,alignment:.trailing)
         }
     }
 }

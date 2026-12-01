@@ -99,11 +99,11 @@ private struct ItemListView: View {
                 previewButton(item).frame(width:56)
                 Picker(item.title + settingsText("activity.speed"), selection:Binding(get:{ preferences.clipSpeed(clip.id) },set:{ preferences.setSpeed($0,for:clip.id) })) {
                     ForEach(PetPreferences.clipSpeedOptions,id:\.self) { Text($0.formatted() + "×").tag($0) }
-                }.labelsHidden().frame(width:98)
+                }.settingsPopUp(maxWidth: 98).frame(width: 98, alignment: .trailing)
                 if weighted {
                     Picker(item.title + settingsText("settingsForm.slider"), selection:Binding(get:{ preferences.baseWeight(clip.id) },set:{ preferences.setWeight($0,for:clip.id) })) {
                         ForEach(Array(PetPreferences.clipWeightRange(clip.id)),id:\.self) { Text(String($0)).tag($0) }
-                    }.labelsHidden().frame(width:88)
+                    }.settingsPopUp(maxWidth: 88).frame(width: 88, alignment: .trailing)
                 } else { Color.clear.frame(width:88,height:1) }
             }
         } else if selection.selected == key {

@@ -317,12 +317,13 @@ final class DiagnosticsPanel: NSObject, NSWindowDelegate {
     static func showCopiedInformation(_ text:String,for parent:NSWindow) {
         let alert = NSAlert()
         alert.messageText = L10n.text(.diagnostics,"diagnostics.showCopiedInformation.messageText")
-        let symbol = NSImage(systemSymbolName:"chart.xyaxis.line",accessibilityDescription:L10n.text(.diagnostics,"diagnostics.title"))?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize:36,weight:.semibold).applying(.init(paletteColors:[.white])))
+        let symbol = NSImage(systemSymbolName:"chart.xyaxis.line",accessibilityDescription:L10n.text(.diagnostics,"diagnostics.title"))
         alert.icon = NSImage(size:NSSize(width:64,height:64),flipped:false) { rect in
             AppAccent.color.setFill()
             NSBezierPath(roundedRect:rect.insetBy(dx:2,dy:2),xRadius:14,yRadius:14).fill()
-            if let symbol {
+            let configuration = NSImage.SymbolConfiguration(pointSize:36,weight:.semibold)
+                .applying(.init(paletteColors:[AppAccent.textOnFill]))
+            if let symbol = symbol?.withSymbolConfiguration(configuration) {
                 let size = symbol.size
                 symbol.draw(in:NSRect(x:rect.midX-size.width/2,y:rect.midY-size.height/2,width:size.width,height:size.height))
             }
