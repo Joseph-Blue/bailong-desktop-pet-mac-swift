@@ -50,12 +50,13 @@ struct HistoryDetailView: View {
     var body: some View {
         VStack(spacing:0) {
             VStack(alignment:.leading,spacing:6) {
-                HStack {
-                    Text(state.title).fontWeight(.semibold).lineLimit(1).help(state.titleHelp)
-                    Spacer(minLength:8)
-                    Text(state.status).font(.caption).foregroundStyle(.secondary).lineLimit(1).help(state.statusHelp)
+                HStack(alignment: .center, spacing: 8) {
+                    Text(state.title).fontWeight(.semibold).lineLimit(2).help(state.titleHelp)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(state.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        .multilineTextAlignment(.trailing).help(state.statusHelp)
                     if let current = state.match {
-                        Text(current.text).font(.caption).foregroundStyle(.secondary)
+                        Text(current.text).font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
                         arrow("chevron.up","chatWindow.text.2",enabled:current.canNavigate) { match(-1) }
                         arrow("chevron.down","chatWindow.text.3",enabled:current.canNavigate) { match(1) }
                     }
@@ -75,14 +76,13 @@ struct HistoryDetailView: View {
             Divider()
             VStack(alignment:.trailing,spacing:8) {
                 NativeControl(view:editor).frame(height:state.inputHeight)
-                HStack(spacing:12) {
+                ChatControlRows(spacing: 12) {
                     if state.actions.external { NativeControl(view:inherited).frame(width:state.modelWidth) }
                     else { NativeControl(view:model).frame(width:state.modelWidth) }
                     if state.actions.canRetry {
                         Button(L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle"),action:retry)
                             .disabled(!state.actions.retryEnabled)
                     }
-                    Spacer(minLength:4)
                     if let title = state.actions.stopTitle { Button(title,action:stop).disabled(!state.actions.stopEnabled) }
                     if state.actions.check { Button(L10n.text(.conversation,"chatWindow.button.3"),action:check) }
                     let nextTurnAfter = state.actions.nextTurnAfter

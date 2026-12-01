@@ -86,13 +86,20 @@ final class ActionButton: NSButton {
         let color:NSColor, foreground:NSColor
         if let semanticColor {
             // 实色浅底，文字随系统外观提高对比；不依赖背景玻璃或仅靠颜色区分。
-            color = NSColor.controlBackgroundColor.blended(withFraction:isHighlighted ? 0.26 : isEnabled && hovering ? 0.20 : 0.13,of:semanticColor) ?? .controlBackgroundColor
+            let fill = NSColor.controlBackgroundColor.blended(withFraction:isHighlighted ? 0.26 : isEnabled && hovering ? 0.20 : 0.13,of:semanticColor) ?? .controlBackgroundColor
+            color = fill.withAlphaComponent(isEnabled ? 1 : 0.45)
             foreground = isEnabled ? semanticColor.blended(withFraction:0.35,of:.labelColor) ?? .labelColor : .disabledControlTextColor
+        } else if !isEnabled {
+            color = NSColor.controlBackgroundColor.blended(withFraction:0.13,of:AppAccent.color) ?? .controlBackgroundColor
+            foreground = .disabledControlTextColor
         } else {
-            color = isHighlighted ? AppAccent.color.blended(withFraction:0.15,of:.black) ?? AppAccent.color : isEnabled && hovering ? AppAccent.color.blended(withFraction:0.08,of:.white) ?? AppAccent.color : AppAccent.color
-            foreground = .white
+            let accent = AppAccent.color
+            if isHighlighted {color = accent.blended(withFraction:0.15,of:.black) ?? accent}
+            else if hovering {color = accent.blended(withFraction:0.08,of:.white) ?? accent}
+            else {color = accent}
+            foreground = AppAccent.textColor(on:color)
         }
-        color.withAlphaComponent(isEnabled ? 1 : 0.45).setFill()
+        color.setFill()
         let ratio = (font?.pointSize ?? 13)/13
         NSBezierPath(roundedRect:bounds.insetBy(dx:0,dy:1),xRadius:7*ratio,yRadius:7*ratio).fill()
         let attributes: [NSAttributedString.Key:Any] = [.font:font ?? NSFont.systemFont(ofSize:13),.foregroundColor:foreground]

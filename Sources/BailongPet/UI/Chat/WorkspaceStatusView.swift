@@ -412,6 +412,12 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
 }
 
 private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,NSTableViewDelegate {
+    private static let contentWidth: CGFloat = 420
+    private static let stashLeading: CGFloat = 28
+    private static let stashTrailing: CGFloat = 6
+    private static let stashNameFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    private static let stashNoteFont = NSFont.systemFont(ofSize: 11)
+
     private enum Row {
         case operation(String), heading(GitWorkspaceStatus.Group,Int), file(GitWorkspaceStatus.Entry)
         case stashHeading(String), stashSubject(String), stashLoading, stashFile(path:String,commit:String)
@@ -441,6 +447,10 @@ private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,N
     }
     private var rows = [Row]()
     private let table = WorkspaceFileTable()
+    private var stashTextWidth: CGFloat {
+        let scrollbar = NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        return Self.contentWidth - Self.stashLeading - Self.stashTrailing - scrollbar
+    }
     var onRetry:() -> Void = {}
     var onDiff:(WorkspaceDiffTarget) -> Void = {_ in}
     func restoreReadingPosition(from previous:GitWorkspaceDetails) {
@@ -515,19 +525,91 @@ private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,N
         let page = WorkspaceSummaryView(repositories: repositories, selection: repository?.root, snapshot: snapshot,
             failure: failure, loading: loading, style: style, terms: terms, spaceStatuses: spaceStatuses,
             fileScroll: fileScroll, diffButton: diffButton,
-            tableHeight: min(300, rows.indices.reduce(CGFloat.zero) { $0 + rowHeight($1) }),
+            tableHeight: tableHeight,
             select: { [weak self] in self?.onSelectRepository($0) }, retry: { [weak self] in self?.onRetry() })
-        host.rootView = AnyView(page.frame(width: 420).padding(16).fixedSize().modifier(PetAccentTint()))
+        host.rootView = AnyView(page.frame(width: Self.contentWidth).padding(16).fixedSize().modifier(PetAccentTint()))
         preferredContentSize = host.fittingSize
         host.setFrameSize(preferredContentSize)
     }
+    private var tableHeight: CGFloat {
+        var height: CGFloat = 0
+        for row in rows.indices {
+            height += rowHeight(row)
+            if height >= 300 {return 300}
+        }
+        return height
+    }
+
     private func rowHeight(_ row:Int) -> CGFloat {
         switch rows[row] {
         case .operation,.heading,.stashHeading:return row == 0 ? 22 : 30
-        case .stashSubject,.stashLoading:return 20
-        case .file,.stashFile:return 26
+        case .stashLoading:return 20
+        case .file:return 26
+        case .stashSubject(let subject):return stashRowHeight(stashNote(subject), minimum: 20)
+        case .stashFile(let path,_):return stashRowHeight(stashPath(path), minimum: 26)
         }
     }
+
+    private func stashRowHeight(_ text: NSAttributedString, minimum: CGFloat) -> CGFloat {
+        let bounds = text.boundingRect(with: NSSize(width: stashTextWidth - 4, height: .greatestFiniteMagnitude),
+                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return max(minimum, ceil(bounds.height) + 8)
+    }
+
+    private func stashNote(_ value: String) -> NSAttributedString {
+        stashText(value, font: Self.stashNoteFont, color: .secondaryLabelColor)
+    }
+
+    private func stashPath(_ path: String) -> NSAttributedString {
+        let path = path as NSString
+        let value = NSMutableAttributedString(attributedString: stashText(path.lastPathComponent, font: Self.stashNameFont, color: .labelColor))
+        let parent = path.deletingLastPathComponent
+        if !parent.isEmpty {
+            let directory = stashNote(parent)
+            let gap = stashNote("    ")
+            let fitsOnOneLine = value.size().width + gap.size().width + directory.size().width <= stashTextWidth - 4
+            value.append(fitsOnOneLine ? gap : stashNote("\n"))
+            value.append(directory)
+        }
+        return value
+    }
+
+    private func stashText(_ value: String, font: NSFont, color: NSColor) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byCharWrapping
+        return NSAttributedString(string: value, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+    }
+
+    private func wrappedStashRow(_ value: NSAttributedString, accessibility: String, isFile: Bool = false) -> NSView {
+        let text = NSTextField(wrappingLabelWithString: "")
+        text.attributedStringValue = value
+        text.maximumNumberOfLines = 0
+        text.lineBreakMode = .byCharWrapping
+        text.preferredMaxLayoutWidth = stashTextWidth
+        text.setAccessibilityLabel(accessibility)
+        let cell = TopDownView()
+        cell.addSubview(text); text.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.stashLeading),
+            text.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -Self.stashTrailing),
+            text.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
+        ])
+        if isFile {
+            let icon = NSImageView()
+            icon.image = NSImage(systemSymbolName: "doc", accessibilityDescription: nil)
+            icon.symbolConfiguration = .init(pointSize: Self.stashNameFont.pointSize, weight: .semibold)
+            icon.contentTintColor = .secondaryLabelColor
+            cell.addSubview(icon); icon.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+                icon.widthAnchor.constraint(equalToConstant: 16), icon.heightAnchor.constraint(equalToConstant: 16),
+                icon.centerYAnchor.constraint(equalTo: text.firstBaselineAnchor, constant: -Self.stashNameFont.capHeight / 2)
+            ])
+            cell.hoverHelp = accessibility
+        }
+        return cell
+    }
+
     func tableView(_ tableView:NSTableView,heightOfRow row:Int) -> CGFloat {rowHeight(row)}
     func numberOfRows(in tableView:NSTableView) -> Int {rows.count}
     func tableView(_ tableView:NSTableView,rowViewForRow row:Int) -> NSTableRowView? {
@@ -543,7 +625,7 @@ private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,N
             NSLayoutConstraint.activate([
                 text.leadingAnchor.constraint(equalTo:cell.leadingAnchor,constant:subordinate ? 28 : 4),
                 text.trailingAnchor.constraint(lessThanOrEqualTo:cell.trailingAnchor,constant:-6),
-                text.centerYAnchor.constraint(equalTo:cell.centerYAnchor,constant:subordinate || row == 0 ? 0 : 3)
+                text.centerYAnchor.constraint(equalTo:cell.centerYAnchor)
             ])
             return cell
         }
@@ -561,12 +643,11 @@ private final class GitWorkspaceDetails:NSViewController,NSTableViewDataSource,N
         case .stashHeading(let title):
             return heading(GitStatusText.stashDetail(title,font:font,style:style),accessibility:title)
         case .stashSubject(let subject):
-            return note(subject)
+            return wrappedStashRow(stashNote(subject),accessibility:subject)
         case .stashLoading:
             return note(terms.text("status.stashLoading"))
         case .stashFile(let path,_):
-            return WorkspaceFileRow(title:(path as NSString).lastPathComponent,symbol:"doc",color:.secondaryLabelColor,
-                detail:path,directory:(path as NSString).deletingLastPathComponent)
+            return wrappedStashRow(stashPath(path),accessibility:path,isFile:true)
         case .file(let entry):
             let (symbol,color) = WorkspaceFileRow.symbol(for:entry)
             let parent = (entry.path as NSString).deletingLastPathComponent

@@ -7,6 +7,7 @@ struct WorkspaceSummaryView: View {
     let fileScroll: NSScrollView?, diffButton: NSButton?, tableHeight: CGFloat
     let select: (String) -> Void, retry: () -> Void
     private let font = NSFont.systemFont(ofSize: 11)
+    private let headingFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -15,36 +16,41 @@ struct WorkspaceSummaryView: View {
                     ForEach(repositories, id: \.root) { item in Text(item.summary(using: terms)).tag(Optional(item.root)) }
                 }.labelsHidden().controlSize(.small)
             }
-            HStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 let kind = snapshot?.repositoryKind ?? .generic
                 if kind != .generic { icon(kind) }
                 icon(.generic)
                 let title = snapshot?.title ?? terms.text("status.heading.2")
-                Text(title).font(.headline).lineLimit(1).truncationMode(.middle).help(title)
-                Spacer()
+                Text(title).font(Font(headingFont)).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
                 if failure != nil {
                     Button(L10n.text(.workspace, loading ? "status.setLoading.heading" : "status.setLoading.heading.2"), action: retry).disabled(loading)
+                        .fixedSize()
                 }
                 Button {
                     NSApp.sendAction(#selector(WorkspaceStatusSettingsAction.showWorkspaceStatusSettings(_:)), to: NSApp.delegate, from: nil)
-                } label: { Image(systemName: "questionmark.circle") }.buttonStyle(.plain).accessibilityLabel(L10n.text(.workspace,"status.settings"))
+                } label: { Image(systemName: "questionmark.circle").font(Font(headingFont)) }
+                    .buttonStyle(.plain).alignSymbol(to: headingFont).accessibilityLabel(L10n.text(.workspace,"status.settings"))
             }
             if let snapshot {
                 if let failure { Text(failure).foregroundStyle(.orange).textSelection(.enabled) }
                 Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 6) {
                     GridRow {
-                        Text(terms.text("status.metadata.text"))
-                        Button(URL(fileURLWithPath:snapshot.root).lastPathComponent) { FinderFileReveal.openDirectory(URL(fileURLWithPath: snapshot.root)) }
-                            .buttonStyle(.link).help(snapshot.root)
+                        caption("status.metadata.text")
+                        let directory = URL(fileURLWithPath: snapshot.root)
+                        Button { FinderFileReveal.openDirectory(directory) } label: {
+                            Text((snapshot.root as NSString).abbreviatingWithTildeInPath)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }.buttonStyle(.link).help(snapshot.root)
                     }
-                    GridRow { Text(terms.text("status.metadata.text.2")); remote(snapshot) }
+                    GridRow { caption("status.metadata.text.2"); remote(snapshot).fixedSize(horizontal: false, vertical: true) }
                     GridRow {
-                        Text(terms.text("gitStatusText.repository.text"))
+                        caption("gitStatusText.repository.text")
                         SelectableTextBlock(value: GitStatusText.tracking(snapshot,font:font,style:style,terms:terms))
                     }
                     if let push = snapshot.pushTarget {
                         GridRow {
-                            Text(GitStatusText.pushTitle(terms))
+                            Text(GitStatusText.pushTitle(terms)).fixedSize(horizontal: true, vertical: false)
                             SelectableTextBlock(value: GitStatusText.push(push,font:font,style:style,terms:terms))
                         }
                     }
@@ -67,8 +73,12 @@ struct WorkspaceSummaryView: View {
             }
         }.font(.system(size: 11)).frame(maxWidth: .infinity,alignment: .leading)
     }
+    private func caption(_ key: String) -> some View {
+        Text(terms.text(key)).fixedSize(horizontal: true, vertical: false)
+    }
     private func icon(_ kind: GitWorkspaceStatus.RepositoryKind) -> some View {
-        Image(nsImage: GitIcons.repository(kind)).resizable().scaledToFit().frame(width: 16,height: 16)
+        Image(nsImage: GitIcons.repository(kind)).resizable().scaledToFit().frame(width: headingFont.pointSize, height: headingFont.pointSize)
+            .alignSymbol(to: headingFont)
     }
     @ViewBuilder private func remote(_ snapshot: GitWorkspaceStatus) -> some View {
         if let url = snapshot.remoteWebURL {

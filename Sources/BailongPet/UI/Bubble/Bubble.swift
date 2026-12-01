@@ -257,12 +257,14 @@ final class Bubble {
             if self.headingAnimated {self.setHeading(self.plainHeading,animated:true)}
             self.quotaBody?.refreshLoadingAppearance()
             self.refreshTaskProgress()
+            self.text.refreshTextAccent()
             if self.userInputPrefixLength > 0,let storage = self.text.textStorage,storage.length >= self.userInputPrefixLength {
-                let accent = NSColor(cgColor:AppAppearance.resolvedColor(AppAccent.foregroundColor,for:self.window.effectiveAppearance))!
+                let accent = NSColor(cgColor:AppAppearance.resolvedColor(AppAccent.bubbleForegroundColor,for:self.window.effectiveAppearance))!
                 storage.addAttribute(.foregroundColor,value:accent,range:NSRange(location:0,length:self.userInputPrefixLength))
             }
         }
         text.isEditable = false; text.isSelectable = false; text.drawsBackground = false
+        text.selectionBackground = AppAppearance.bubbleTextBackground
         // 正文宽度由气泡布局统一提供，不随滚动条显隐自动拉伸。
         text.isVerticallyResizable = false; text.isHorizontallyResizable = false; text.autoresizingMask = []
         text.textContainer?.widthTracksTextView = true; text.textContainerInset = NSSize(width:0,height:2)
@@ -708,11 +710,15 @@ final class Bubble {
                 scroll.showTop()
             }
         } else if laysOutBody {
-            let rendered = approval.map {ApprovalText.render($0,font:bodyFont)} ?? (card?.isUserInput == true ? MarkdownText.renderUserInput(body,font:bodyFont) : kind == "task" ? MarkdownText.render(body,font:bodyFont,lineSpacing:2,paragraphSpacing:6) : NSAttributedString(string:body,attributes:[.font:bodyFont,.foregroundColor:NSColor.labelColor]))
+            let rendered: NSAttributedString
+            if let approval {rendered = ApprovalText.render(approval,font:bodyFont)}
+            else if card?.isUserInput == true {rendered = MarkdownText.renderUserInput(body,font:bodyFont,linkColor:AppAccent.bubbleForegroundColor)}
+            else if kind == "task" {rendered = MarkdownText.render(body,font:bodyFont,lineSpacing:2,paragraphSpacing:6,linkColor:AppAccent.bubbleForegroundColor)}
+            else {rendered = NSAttributedString(string:body,attributes:[.font:bodyFont,.foregroundColor:NSColor.labelColor])}
             let content = NSMutableAttributedString(attributedString:rendered)
             if card?.isUserInput == true && !body.isEmpty {
                 // 发言人标记仅在气泡排版时添加，原始提问与历史正文保持原文。
-                let accent = NSColor(cgColor:AppAppearance.resolvedColor(AppAccent.foregroundColor,for:window.effectiveAppearance))!
+                let accent = NSColor(cgColor:AppAppearance.resolvedColor(AppAccent.bubbleForegroundColor,for:window.effectiveAppearance))!
                 let prefix = NSAttributedString(string:preferences.ownerName+"：",attributes:[.font:bodyFont,.foregroundColor:accent])
                 content.insert(prefix,at:0)
                 userInputPrefixLength = prefix.length

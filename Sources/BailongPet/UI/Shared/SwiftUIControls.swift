@@ -3,6 +3,12 @@ import SwiftUI
 // SDK 27 also declares a State macro. Use the SwiftUI property wrapper with the standalone command-line toolchain.
 typealias ViewState<Value> = SwiftUI.State<Value>
 
+extension View {
+    func alignSymbol(to font: NSFont) -> some View {
+        alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + font.capHeight / 2 }
+    }
+}
+
 /// Bridges to the application's anchored help balloon, including its delay and accessibility text.
 struct HoverHelpIcon: NSViewRepresentable {
     let label: String
@@ -130,8 +136,6 @@ struct AccentSwitchControl: NSViewRepresentable {
     let title: String
     @Binding var isOn: Bool
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.petAccentColor) private var tint
-    @Environment(\.colorScheme) private var scheme
 
     init(_ title: String, isOn: Binding<Bool>) {
         self.title = title
@@ -139,31 +143,41 @@ struct AccentSwitchControl: NSViewRepresentable {
     }
     final class Coordinator: NSObject {
         var set: (Bool) -> Void = { _ in }
-        var color: Color?
-        var scheme: ColorScheme?
         @objc func changed(_ sender: NSSwitch) { set(sender.state == .on) }
     }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSSwitch {
-        let control = NSSwitch()
+        let control = TintedSwitch()
         control.target = context.coordinator
         control.action = #selector(Coordinator.changed(_:))
         return control
     }
     func updateNSView(_ control: NSSwitch, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.set = { isOn = $0 }
+        context.coordinator.set = { isOn = $0 }
         control.setAccessibilityLabel(title)
         control.isEnabled = enabled
         if (control.state == .on) != isOn { control.state = isOn ? .on : .off }
-        if coordinator.color != tint || coordinator.scheme != scheme {
-            NativeAccentTint.apply(to:control)
-            coordinator.color = tint
-            coordinator.scheme = scheme
-        }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSwitch, context: Context) -> CGSize? {
         nsView.intrinsicContentSize
+    }
+
+    private final class TintedSwitch: NSSwitch {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self,name:AppAccent.didChange,object:nil)
+            guard window != nil else {return}
+            center.addObserver(self,selector:#selector(refreshAccent),name:AppAccent.didChange,object:nil)
+            refreshAccent()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            if window != nil {refreshAccent()}
+        }
+
+        @objc private func refreshAccent() { NativeAccentTint.apply(to:self) }
     }
 }
 
@@ -194,6 +208,9 @@ struct ChatSendButton: NSViewRepresentable {
         button.isEnabled = enabled
         button.hoverHelp = shortcut
         button.callback = send
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ActionButton, context: Context) -> CGSize? {
+        nsView.intrinsicContentSize
     }
 }
 

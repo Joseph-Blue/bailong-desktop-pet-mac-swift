@@ -62,17 +62,12 @@ enum ModelSummaryLayout {
     }
 }
 
-// 两类会话共用原生模型字段的尺寸、字体和轮廓；交互能力由各子类决定。
+// 两类会话共用模型摘要的尺寸、字体和图标，只有可编辑的模型选择器提供操作。
 class ModelSummaryButton:NSButton {
     private var summaryText:String?
     private var speed = ChatSpeed.standard
     private var providerIcon:NSImage?
     private var widthLimit:NSLayoutConstraint!
-    var preservesProviderIconColor:Bool {false}
-    private var separateProviderIcon:NSImage? {
-        guard preservesProviderIconColor,let providerIcon,!providerIcon.isTemplate else {return nil}
-        return providerIcon
-    }
     var maximumLayoutWidth:CGFloat = ModelSummaryLayout.maximumModelWidth {
         didSet {
             let value = max(1,min(ModelSummaryLayout.maximumModelWidth,maximumLayoutWidth))
@@ -114,10 +109,9 @@ class ModelSummaryButton:NSButton {
         let side = font.pointSize
         let foreground = NSColor(cgColor:AppAppearance.resolvedColor(.labelColor,for:effectiveAppearance)) ?? .labelColor
         let value = NSMutableAttributedString(string:"")
-        func append(_ image:NSImage?,width:CGFloat) {
+        func append(_ image:NSImage,width:CGFloat) {
             let square = NSSize(width:width,height:side)
             let icon = NSImage(size:square,flipped:false) { rect in
-                guard let image else {return true}
                 image.draw(in:ModelSummaryButton.imageRect(for:image,in:rect))
                 if image.isTemplate {foreground.setFill(); rect.fill(using:.sourceIn)}
                 return true
@@ -127,21 +121,10 @@ class ModelSummaryButton:NSButton {
             value.append(NSAttributedString(attachment:attachment))
             value.append(NSAttributedString(string:" ",attributes:[.font:font]))
         }
-        // 标题为独立绘制的供应商图标保留同样的宽度。
-        if let providerIcon {append(separateProviderIcon == nil ? providerIcon : nil,width:side)}
+        if let providerIcon {append(providerIcon,width:side)}
         if let icon = speed.icon {append(icon,width:speed == .ultrafast ? side*1.5 : side)}
         value.append(NSAttributedString(string:text,attributes:[.font:font]))
         attributedTitle = value
-    }
-    override func draw(_ dirtyRect:NSRect) {
-        super.draw(dirtyRect)
-        guard let icon = separateProviderIcon,let cell else {return}
-        let titleRect = cell.titleRect(forBounds:bounds)
-        let side = font?.pointSize ?? 13
-        guard titleRect.width >= side else {return}
-        let lineWidth = min(titleRect.width,attributedTitle.size().width)
-        let slot = NSRect(x:titleRect.midX-lineWidth/2,y:titleRect.midY-side/2,width:side,height:side)
-        icon.draw(in:Self.imageRect(for:icon,in:slot))
     }
     private static func imageRect(for image:NSImage,in rect:NSRect) -> NSRect {
         let size = image.size

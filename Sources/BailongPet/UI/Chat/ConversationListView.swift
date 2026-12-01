@@ -26,7 +26,6 @@ struct ConversationRowLabel: View {
             guard let range = Range(match, in: text), let start = AttributedString.Index(range.lowerBound, within: result),
                   let end = AttributedString.Index(range.upperBound, within: result) else { continue }
             result[start..<end].inlinePresentationIntent = .stronglyEmphasized
-            result[start..<end].backgroundColor = Color(nsColor: AppAccent.color).opacity(0.2)
         }
         return result
     }

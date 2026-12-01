@@ -83,9 +83,11 @@ final class QuotaBubbleBody: NSView {
 
 struct SelectableTextBlock: NSViewRepresentable {
     let value: NSAttributedString
+    var selectionBackground: NSColor = .windowBackgroundColor
     var mounted: (SelectableRichText) -> Void = { _ in }
     func makeNSView(context: Context) -> SelectableRichText {
         let view = SelectableRichText(frame: .zero)
+        view.selectionBackground = selectionBackground
         view.textContainer?.lineFragmentPadding = 0
         mounted(view)
         return view
@@ -107,12 +109,15 @@ private struct QuotaPage: View {
 
     var body: some View {
         let rows = overview.displayRows(at: now)
+        let headingFont = NSFont.systemFont(ofSize: 13 * fontScale, weight: .semibold)
+        let iconSize = 18 * fontScale
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6 * scale) {
+            HStack(alignment: .firstTextBaseline, spacing: 6 * scale) {
                 if let provider = overview.apiProvider, let icon = AppIcons.apiProvider(provider.catalogID) {
-                    Image(nsImage: icon).resizable().scaledToFit().frame(width: 18 * scale, height: 18 * scale)
+                    Image(nsImage: icon).resizable().scaledToFit().frame(width: iconSize, height: iconSize)
+                        .alignSymbol(to: headingFont).accessibilityHidden(true)
                 }
-                Text(overview.subscriptionHeading).font(.system(size: 13 * fontScale, weight: .semibold))
+                Text(overview.subscriptionHeading).font(Font(headingFont)).fixedSize(horizontal: false, vertical: true)
             }
             if let cachedAt { Text(L10n.text(.usage,"quotaBubbleBody.arrange.text") + cachedAt.formatted(date: .omitted, time: .standard)) }
             Color.clear.frame(height: 10 * scale)
@@ -160,10 +165,14 @@ private struct QuotaPage: View {
                 }
             }
             if let percent = row.remaining {
-                ProgressView(value: percent, total: 100).tint(percent <= 5 ? .red : percent <= 10 ? .orange : Color(nsColor: AppAccent.color))
+                let color: Color = percent <= 5 ? Color(nsColor: .systemRed)
+                    : percent <= 10 ? Color(nsColor: .systemOrange) : .accentColor
+                ProgressView(value: percent, total: 100)
+                    .progressViewStyle(QuotaProgressStyle(color: color, height: 9 * scale))
+                    .accessibilityLabel(row.title)
             }
             if let reset = row.resetsAt {
-                SelectableTextBlock(value: resetText(reset))
+                SelectableTextBlock(value: resetText(reset), selectionBackground: AppAppearance.bubbleTextBackground)
             }
             if let detail = row.detail { Text(detail) }
             if let note = row.footnote { Text(note) }
@@ -190,7 +199,8 @@ private struct QuotaPage: View {
                 VStack(alignment: .leading) { heading; disclosure }
             }
             if expanded {
-                SelectableTextBlock(value: TokenUsageDetailText.render(usage, format: format, font: .monospacedDigitSystemFont(ofSize: 12 * fontScale, weight: .regular), color: .labelColor, scale: scale).text, mounted: detailMounted)
+                SelectableTextBlock(value: TokenUsageDetailText.render(usage, format: format, font: .monospacedDigitSystemFont(ofSize: 12 * fontScale, weight: .regular), color: .labelColor, scale: scale).text,
+                                    selectionBackground: AppAppearance.bubbleTextBackground, mounted: detailMounted)
             }
         }
     }
@@ -217,5 +227,25 @@ private struct QuotaPage: View {
                     .buttonStyle(.borderedProminent)
             }
         }.padding(.vertical, 4 * scale)
+    }
+}
+
+private struct QuotaProgressStyle: ProgressViewStyle {
+    let color: Color
+    let height: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fraction = CGFloat(configuration.fractionCompleted ?? 0)
+        Capsule()
+            .fill(color.opacity(0.16))
+            .overlay {
+                GeometryReader { geometry in
+                    Capsule()
+                        .fill(color)
+                        .frame(width: geometry.size.width * fraction)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(height: height)
     }
 }

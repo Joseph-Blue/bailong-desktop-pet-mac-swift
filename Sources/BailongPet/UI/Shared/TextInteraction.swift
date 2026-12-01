@@ -245,6 +245,8 @@ enum TextContextMenu {
 }
 
 class AccentTextView:NSTextView {
+    var selectionBackground: NSColor = .textBackgroundColor
+
     func systemContextMenu(for event:NSEvent) -> NSMenu? {super.menu(for:event)}
 
     func compactContextMenu(for event:NSEvent) -> NSMenu {
@@ -253,14 +255,30 @@ class AccentTextView:NSTextView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self,name:AppAccent.didChange,object:nil)
-        guard window != nil else {return}
-        NotificationCenter.default.addObserver(self,selector:#selector(refreshTextAccent),name:AppAccent.didChange,object:nil)
+        let center = NotificationCenter.default
+        let displayCenter = NSWorkspace.shared.notificationCenter
+        let keyChanges = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification]
+        for name in keyChanges + [AppAccent.didChange] {center.removeObserver(self,name:name,object:nil)}
+        displayCenter.removeObserver(self,name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
+        guard let window else {return}
+        center.addObserver(self,selector:#selector(refreshTextAccent),name:AppAccent.didChange,object:nil)
+        for name in keyChanges {center.addObserver(self,selector:#selector(refreshTextAccent),name:name,object:window)}
+        displayCenter.addObserver(self,selector:#selector(refreshTextAccent),name:NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,object:nil)
         refreshTextAccent()
     }
-    @objc private func refreshTextAccent() {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if window != nil {refreshTextAccent()}
+    }
+    @objc func refreshTextAccent() {
         insertionPointColor = AppAccent.insertionPoint
-        selectedTextAttributes[.backgroundColor] = AppAccent.selectedTextBackground
+        let selection = AppAccent.textSelection(in:effectiveAppearance,active:window?.isKeyWindow == true,background:selectionBackground)
+        if selectedTextAttributes[.backgroundColor] as? NSColor != selection.fill || selectedTextAttributes[.foregroundColor] as? NSColor != selection.text {
+            var attributes = selectedTextAttributes
+            attributes[.backgroundColor] = selection.fill
+            attributes[.foregroundColor] = selection.text
+            selectedTextAttributes = attributes
+        }
         needsDisplay = true
     }
 }

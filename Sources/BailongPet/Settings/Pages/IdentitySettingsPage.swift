@@ -92,6 +92,6 @@ struct IdentitySettingsView: View {
     }
     private func heading(_ key: String,_ symbol: String) -> some View {
         let title = settingsText(key)
-        return Label(title,systemImage:symbol).id(title)
+        return SettingsGroupHeading(title, systemImage: symbol)
     }
 }

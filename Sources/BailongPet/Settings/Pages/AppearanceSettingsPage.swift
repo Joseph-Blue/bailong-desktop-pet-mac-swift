@@ -113,17 +113,14 @@ struct AppearanceSettingsPage: View {
                     }
                 }
             }
-            SettingsField(title: BubbleCloseButtonPosition.title) {
-                HStack {
-                    HoverHelpIcon(label: BubbleCloseButtonPosition.title, message: BubbleCloseButtonPosition.help).frame(width: 15,height: 15)
-                    SettingsChoice(title: BubbleCloseButtonPosition.title, options: BubbleCloseButtonPosition.options, selection: preferences.choiceBinding(BubbleCloseButtonPosition.key))
-                }
+            SettingsField(title: BubbleCloseButtonPosition.title, help: BubbleCloseButtonPosition.help) {
+                SettingsChoice(title: BubbleCloseButtonPosition.title, options: BubbleCloseButtonPosition.options, selection: preferences.choiceBinding(BubbleCloseButtonPosition.key))
             }
             SettingsField(title: title("render.text.5")) { Button(title("render.button"), action: preview.showPreview) }
         } header: { heading("render.text.6", "macwindow") }
     }
     private func heading(_ key: String, _ symbol: String) -> some View {
-        Label(title(key), systemImage: symbol).id(title(key))
+        SettingsGroupHeading(title(key), systemImage: symbol)
     }
     private func slider(_ key: String, range: ClosedRange<Double>, step: Double = 1, suffix: String) -> some View {
         let label = title(key + ".title")

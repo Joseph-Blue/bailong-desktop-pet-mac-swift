@@ -2,8 +2,8 @@ import AppKit
 
 // Foundation 负责 Markdown 解析，AppKit 负责文字显示；原始历史仍保存原文。
 enum MarkdownText {
-    static func renderUserInput(_ source:String,font:NSFont) -> NSAttributedString {
-        render(UserInputText.display(source),font:font,lineSpacing:2,paragraphSpacing:0,inlineOnly:true)
+    static func renderUserInput(_ source:String,font:NSFont,linkColor:NSColor = AppAccent.foregroundColor) -> NSAttributedString {
+        render(UserInputText.display(source),font:font,lineSpacing:2,paragraphSpacing:0,inlineOnly:true,linkColor:linkColor)
     }
     private struct TableContent {
         let columns: [PresentationIntent.TableColumn]
@@ -18,7 +18,8 @@ enum MarkdownText {
         let text: NSAttributedString
     }
     static func render(_ source: String, font: NSFont = .systemFont(ofSize:14), color: NSColor = .labelColor,
-                       lineSpacing: CGFloat = 4, paragraphSpacing: CGFloat = 12,inlineOnly:Bool = false) -> NSAttributedString {
+                       lineSpacing: CGFloat = 4, paragraphSpacing: CGFloat = 12,inlineOnly:Bool = false,
+                       linkColor:NSColor = AppAccent.foregroundColor) -> NSAttributedString {
         // 生成中的 Markdown 可能尚未闭合，此时保留可解析内容或原文。
         let hasFileCitation = source.contains(CodexFileCitation.marker)
         var parsed = (try? AttributedString(markdown:source,options:.init(interpretedSyntax:inlineOnly ? .inlineOnlyPreservingWhitespace : .full,failurePolicy:.returnPartiallyParsedIfPossible,appliesSourcePositionAttributes:hasFileCitation))) ?? AttributedString(source)
@@ -70,11 +71,11 @@ enum MarkdownText {
             var attributes: [NSAttributedString.Key:Any] = [.font:runFont,.foregroundColor:quote ? NSColor.secondaryLabelColor : color,.paragraphStyle:paragraph]
             if !codeBlock && inline.contains(.code) {attributes[.inlineCode] = true}
             if inline.contains(.strikethrough) {attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue}
-            if let link = run.link {attributes.merge(LinkAppearance.attributes(for:link)) {_,link in link}}
+            if let link = run.link {attributes.merge(LinkAppearance.attributes(for:link,color:linkColor)) {_,link in link}}
             var value = String(parsed[run.range].characters)
             if let image = run.imageURL {
                 // 保留图片入口，不再丢弃 Markdown 图片地址；不把远程图片下载到本机。
-                attributes.merge(LinkAppearance.attributes(for:image)) {_,link in link}
+                attributes.merge(LinkAppearance.attributes(for:image,color:linkColor)) {_,link in link}
                 let description = value.replacingOccurrences(of:"\u{FFFC}",with:"").trimmingCharacters(in:.whitespacesAndNewlines)
                 let name = image.lastPathComponent.isEmpty ? L10n.text(.tasks,"taskActivity.imageView") : image.lastPathComponent
                 value = L10n.text(.conversation,"markdownText.render.text.2") + (description.isEmpty ? name : description)
@@ -129,7 +130,7 @@ enum MarkdownText {
                     if attributes[.link] != nil || attributes[.inlineCode] != nil ||
                        (attributes[.paragraphStyle] as? NSParagraphStyle)?.textBlocks.isEmpty == false {literal = true}
                 }
-                if !literal {result.addAttributes(LinkAppearance.attributes(for:url),range:match.range)}
+                if !literal {result.addAttributes(LinkAppearance.attributes(for:url,color:linkColor),range:match.range)}
             }
         }
         return result

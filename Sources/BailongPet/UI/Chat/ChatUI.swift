@@ -29,7 +29,6 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
     let history = HistoryWindow(contentRect:NSRect(x:0,y:0,width:1100,height:850),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
     let historyEditor = MessageEditor(), transcript = MessageTextView()
     private let historySplit = NSSplitViewController()
-    private var historyDetailItem: NSSplitViewItem!
     private let detailState = HistoryDetailState()
     private let sidebarState = HistorySidebarState()
     private let workspaceStatus = WorkspaceStatusView()
@@ -121,7 +120,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         let destination = NSViewController(); destination.view = right
         let sidebarItem = NSSplitViewItem(sidebarWithViewController:navigation)
         sidebarItem.minimumThickness = 180; sidebarItem.maximumThickness = 340; sidebarItem.canCollapse = true; sidebarItem.allowsFullHeightLayout = true
-        historyDetailItem = NSSplitViewItem(viewController:destination); historyDetailItem.minimumThickness = 520
+        let historyDetailItem = NSSplitViewItem(viewController:destination); historyDetailItem.minimumThickness = 520
         historySplit.addSplitViewItem(sidebarItem); historySplit.addSplitViewItem(historyDetailItem); historySplit.splitView.dividerStyle = .thin
         history.contentViewController = historySplit
         let toolbar = NSToolbar(identifier:L10n.text(.conversation,"chatWindow.toolbar")); toolbar.delegate = self; toolbar.displayMode = .iconOnly
@@ -130,6 +129,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         history.nextMatch = { [weak self] backwards in self?.navigateMatch(backwards ? -1 : 1) }
         historySplit.splitView.setPosition(240,ofDividerAt:0)
         transcript.isEditable = false; transcript.isSelectable = true
+        transcript.selectionBackground = .windowBackgroundColor
         transcript.onContentLayoutChange = { [weak self] in self?.updateSearchHighlights(reveal:false) }
         let reading = ChatViewLayout.editorScroll(transcript); reading.drawsBackground = false
         history.acceptsMouseMovedEvents = true
@@ -141,7 +141,7 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         historyEditor.usesCompactContextMenu = true
         historyInput = ChatViewLayout.inputBox(historyEditor)
         historyModel = ModelSelector(models)
-        historyModel.onSummaryChange = { [weak self] in self?.layoutHistoryModel() }
+        historyModel.onSummaryChange = { [weak self] in self?.updateHistoryModelWidth() }
         workspaceStatus.onOpen = { [weak self] in self?.onOpenWorkspace($0) }
         let host = NSHostingView(rootView: HistoryDetailView(state:detailState, transcript:reading, editor:historyInput,
             workspace:workspaceStatus, model:historyModel, inherited:inheritedSettings,
@@ -242,22 +242,10 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         let height = min(160,max(76,historyInput.contentHeight.rounded(.up)))
         if detailState.inputHeight != height { detailState.inputHeight = height }
     }
-    private func layoutHistoryModel() {
-        guard history.isVisible && !history.isMiniaturized else {return}
+    private func updateHistoryModelWidth() {
         let model: ModelSummaryButton = detailState.actions.external ? inheritedSettings : historyModel
         let width = model.layoutWidth
         if width != detailState.modelWidth { detailState.modelWidth = width }
-        var titles = [ChatInputState.sendTitle(nextTurnAfter:detailState.actions.nextTurnAfter)]
-        if let stop = detailState.actions.stopTitle { titles.append(stop) }
-        if detailState.actions.check { titles.append(L10n.text(.conversation,"chatWindow.button.3")) }
-        if detailState.actions.canRetry { titles.append(L10n.text(.conversation,"chatController.reportHistoryReadFailure.actionTitle")) }
-        let actionWidth = titles.reduce(CGFloat.zero) { $0 + ($1 as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:13)]).width + 32 }
-        let detailWidth = max(520,width + actionWidth + 12 * CGFloat(titles.count + 1) + 40)
-        historyDetailItem.minimumThickness = detailWidth
-        let historyWidth = max(800,detailWidth+180)
-        history.contentMinSize = NSSize(width:historyWidth,height:600)
-        if let content = history.contentView, content.bounds.width < historyWidth {history.setContentSize(NSSize(width:historyWidth,height:content.bounds.height))}
-        history.contentView?.layoutSubtreeIfNeeded()
     }
     func windowDidResize(_ notification: Notification) {
         if notification.object as? NSWindow === history {resizeHistoryInput()}
@@ -282,11 +270,12 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         if searching {transcript.revealFileEdits(matching:searchField.stringValue)}
         guard let layout = transcript.layoutManager else {return}
         let text = transcript.string, whole = NSRange(location:0,length:(text as NSString).length)
-        if !findMatches.isEmpty {layout.removeTemporaryAttribute(.backgroundColor,forCharacterRange:whole)}
+        if !findMatches.isEmpty, whole.length > 0 {layout.removeTemporaryAttribute(.underlineStyle,forCharacterRange:whole)}
         findMatches = searching ? HistorySearch.ranges(in:text,query:searchField.stringValue) : []
         matchIndex = findMatches.isEmpty ? 0 : min(matchIndex,findMatches.count-1)
         for (index,range) in findMatches.enumerated() {
-            layout.addTemporaryAttribute(.backgroundColor,value:AppAccent.color.withAlphaComponent(index == matchIndex ? 0.38 : 0.18),forCharacterRange:range)
+            let style: NSUnderlineStyle = index == matchIndex ? .thick : [.single, .patternDot]
+            layout.addTemporaryAttribute(.underlineStyle,value:style.rawValue,forCharacterRange:range)
         }
         var match: HistoryDetailState.Match?
         if searching {
@@ -424,11 +413,11 @@ final class ChatInterface: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTool
         if detailState.status != historyState.historyNote { detailState.status = historyState.historyNote }
         let helpText = historyState.replyNote ?? historyState.historyNote
         if detailState.statusHelp != helpText { detailState.statusHelp = helpText }
-        history.title = selected.title.split(whereSeparator:{$0.isWhitespace}).joined(separator:" "); history.subtitle = selected.kind.title
+        history.subtitle = selected.kind.title
         if historyVisible {resizeHistoryInput()}
         updateShortcuts()
         composerView.updateLayout()
-        layoutHistoryModel()
+        updateHistoryModelWidth()
         composerEditor.placeholder = composerState.kind == .project ? L10n.text(.conversation,"chatWindow.refresh.text.2") : PetPreferences.shared.fixedText(L10n.text(.dialogue,"dialogue.composerPlaceholder"))
         let messageDirectory = selected.cwd.isEmpty ? nil : URL(fileURLWithPath:selected.cwd,isDirectory:true)
         transcript.linkBaseDirectory = {messageDirectory}

@@ -7,7 +7,7 @@ final class ComposerPanel:ContentCursorPanel {
 
 // 临时窗口拥有自己的控件、显隐及鼠标监听；发送目标和会话草稿由 ChatInterface 协调。
 final class ChatComposer: NSObject {
-    let composer = ComposerPanel(contentRect:NSRect(x:0,y:0,width:540,height:420),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+    let composer = ComposerPanel(contentRect:NSRect(x:0,y:0,width:ComposerDisplay.preferredWidth,height:420),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     lazy var composerMotion = BubbleMotion(window:composer)
     var composerVisible:Bool {composerMotion.presented}
     let composerEditor = MessageEditor()
@@ -42,7 +42,8 @@ final class ChatComposer: NSObject {
         self.preferences = preferences
         super.init()
         composer.tracksContentCursor = true; composer.acceptsMouseMovedEvents = true
-        composer.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+1); composer.contentMinSize = NSSize(width:540,height:420)
+        composer.level = NSWindow.Level(rawValue:NSWindow.Level.floating.rawValue+1)
+        composer.contentMinSize = NSSize(width:ComposerDisplay.preferredWidth,height:420)
         composer.isOpaque = false; composer.backgroundColor = .clear; composer.hasShadow = true
         composer.isMovable = false; composer.isMovableByWindowBackground = false
         composer.hidesOnDeactivate = false
@@ -173,7 +174,7 @@ final class ChatComposer: NSObject {
         let previousSize = composerMotion.frame.size
         let model: ModelSummaryButton = display.state.kind == .project ? composerInheritedSettings : composerModel
         let availableScreen = (composer.screen ?? NSScreen.main)?.visibleFrame.width ?? 900
-        let width = min(availableScreen, max(540, min(model.naturalLayoutWidth, 640) + 112 + (display.state.showsModelRetry ? 100 : 0)))
+        let width = min(availableScreen, ComposerDisplay.preferredWidth)
         if display.width != width { display.width = width }
         let available = max(100,width-32-80-(display.state.showsModelRetry ? 100 : 0))
         let note = display.state.note

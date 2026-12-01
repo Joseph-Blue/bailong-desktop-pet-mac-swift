@@ -12,7 +12,7 @@ enum ApprovalText {
                 // 直接传入原命令，不将反引号或 Markdown 字符解释为操作说明。
                 result.append(CodeBlockRendering.render(section.text,language:language,font:font))
             } else if section.key == "reason" {
-                result.append(MarkdownText.render(section.text,font:font,lineSpacing:2,paragraphSpacing:8))
+                result.append(MarkdownText.render(section.text,font:font,lineSpacing:2,paragraphSpacing:8,linkColor:AppAccent.bubbleForegroundColor))
             } else {result.append(NSAttributedString(string:section.text,attributes:base))}
             result.append(NSAttributedString(string:"\n",attributes:base))
         }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 final class ComposerDisplay: ObservableObject {
+    static let preferredWidth: CGFloat = 540
     @Published var state = ChatInputState()
     @Published var heading = PetPreferences.shared.fixedText(L10n.text(.dialogue,"dialogue.askWhatToHelp"))
     @Published var failure: AppFailure?
@@ -13,7 +14,60 @@ final class ComposerDisplay: ObservableObject {
     @Published var preview = ""
     @Published var previewHelp = ""
     @Published var inlineStatus = false
-    @Published var width: CGFloat = 540
+    @Published var width: CGFloat = preferredWidth
+}
+
+// Keep the same controls mounted when a narrow window needs another row.
+struct ChatControlRows: Layout {
+    let spacing: CGFloat
+    var trailingLast = true
+
+    private struct Row {
+        let indices: Range<Int>
+        let height: CGFloat
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let idealWidth = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1))
+        let proposedWidth = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? idealWidth
+        let width = max(proposedWidth, sizes.map(\.width).max() ?? 0)
+        let rows = rows(for: sizes, fitting: width)
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        var y = bounds.minY
+        for row in rows(for: sizes, fitting: bounds.width) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = sizes[index]
+                if trailingLast && index == sizes.count - 1 { x = max(x, bounds.maxX - size.width) }
+                subviews[index].place(at: CGPoint(x: x, y: y + row.height / 2), anchor: .leading, proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private func rows(for sizes: [CGSize], fitting width: CGFloat) -> [Row] {
+        var rows = [Row]()
+        var start = 0, usedWidth = CGFloat.zero, height = CGFloat.zero
+        for (index, size) in sizes.enumerated() {
+            if index > start && usedWidth + spacing + size.width > width {
+                rows.append(Row(indices: start..<index, height: height))
+                start = index
+                usedWidth = 0
+                height = 0
+            }
+            usedWidth += (index == start ? 0 : spacing) + size.width
+            height = max(height, size.height)
+        }
+        if start < sizes.count { rows.append(Row(indices: start..<sizes.count, height: height)) }
+        return rows
+    }
 }
 
 struct ComposerView: View {
@@ -44,11 +98,10 @@ struct ComposerView: View {
                 Spacer()
                 if display.closeOnRight { closeButton }
             }
-            HStack(spacing:12) {
+            ChatControlRows(spacing: 12) {
                 AccentSegments(text("composerControls.text"), options: ConversationKind.allCases.map { ($0, $0.title) },
                                selection: Binding(get: { state.kind }, set: chooseMode),
                                font: .systemFont(ofSize: display.fontSize)).fixedSize()
-                Spacer(minLength: 0)
                 HStack(spacing:6) {
                     Text(text("chatWindow.column")).font(.system(size:12)).foregroundStyle(.secondary).fixedSize()
                     let preferredWidth = min(240, max(100, conversationPicker.intrinsicContentSize.width))
@@ -80,7 +133,7 @@ struct ComposerView: View {
             if !note.isEmpty && !display.inlineStatus {
                 ComposerStatusText(message:note).fixedSize(horizontal:false,vertical:true)
             }
-            HStack(spacing:8) {
+            ChatControlRows(spacing: 8, trailingLast: display.failure == nil) {
                 Button(text("composer.historyLink"),action:history)
                 Button(action:codex) {
                     HStack(spacing:4) {
@@ -94,14 +147,13 @@ struct ComposerView: View {
                         .disabled(state.stopping)
                 }
                 if state.unconfirmed { Button(text("chatWindow.button.3"),action:check) }
-                Spacer(minLength:0)
                 if display.failure == nil {
                     let nextTurnAfter = state.nextTurnAfter
                     ChatSendButton(title:ChatInputState.sendTitle(nextTurnAfter:nextTurnAfter),enabled:display.canSend,
                                    shortcut:display.shortcut,font:.systemFont(ofSize:display.fontSize),
                                    send:{send(nextTurnAfter)}).fixedSize()
                 }
-            }.frame(maxWidth:.infinity,alignment:.leading)
+            }
         }.font(.system(size:display.fontSize)).padding(16)
         .frame(width:display.width,alignment:.leading).fixedSize(horizontal:false,vertical:true).modifier(PetAccentTint())
     }
@@ -128,7 +180,9 @@ struct ComposerStatusText: NSViewRepresentable {
         let scroll = GutterScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.documentView = SelectableRichText(frame: .zero)
+        let text = SelectableRichText(frame: .zero)
+        text.selectionBackground = AppAppearance.bubbleTextBackground
+        scroll.documentView = text
         return scroll
     }
     func updateNSView(_ scroll: GutterScrollView, context: Context) {

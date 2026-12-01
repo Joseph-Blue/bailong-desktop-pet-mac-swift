@@ -63,22 +63,19 @@ struct GeneralSettingsView: View {
                     ForEach(BrowserSearchEngine.options, id: \.0) { item in Text(item.1).tag(item.0) }
                 }.labelsHidden().frame(maxWidth: 190)
             }
-        } header: { Label(BrowserSearchEngine.group, systemImage: "magnifyingglass").id(BrowserSearchEngine.group) }
+        } header: { SettingsGroupHeading(BrowserSearchEngine.group, systemImage: "magnifyingglass") }
         Section {
-            SettingsField(title: ProjectSendChannel.settingTitle, detail: preferences.projectChannelHint) {
-                HStack {
-                    HoverHelpIcon(label: ProjectSendChannel.settingTitle, message: ProjectSendChannel.help).frame(width: 16, height: 16)
-                    AccentSegments(ProjectSendChannel.settingTitle, options:ProjectSendChannel.allCases.map { ($0.rawValue, $0.title) },
-                                   selection:preferences.choiceBinding(ProjectSendChannel.key)).fixedSize()
-                }
+            SettingsField(title: ProjectSendChannel.settingTitle, detail: preferences.projectChannelHint, help: ProjectSendChannel.help) {
+                AccentSegments(ProjectSendChannel.settingTitle, options:ProjectSendChannel.allCases.map { ($0.rawValue, $0.title) },
+                               selection:preferences.choiceBinding(ProjectSendChannel.key)).fixedSize()
             }
             if preferences.projectSendChannel == .core {PetCoreSettingsView()}
-        } header: { Label(ProjectSendChannel.group, systemImage: "bubble.left.and.bubble.right").id(ProjectSendChannel.group) }
+        } header: { SettingsGroupHeading(ProjectSendChannel.group, systemImage: "bubble.left.and.bubble.right") }
     }
 
     private func header(_ key: String, _ symbol: String) -> some View {
         let title = settingsText(key)
-        return Label(title, systemImage: symbol).id(title)
+        return SettingsGroupHeading(title, systemImage: symbol)
     }
     private func toggle(_ titleKey: String, _ key: String) -> some View {
         let title = settingsText(titleKey)

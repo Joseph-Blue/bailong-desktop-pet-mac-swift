@@ -27,6 +27,20 @@ enum AppAppearance {
         appearance.performAsCurrentDrawingAppearance {result = color.cgColor}
         return result
     }
+    static let bubbleTextBackground = NSColor(name:nil) { appearance in
+        let preferences = PetPreferences.shared
+        guard preferences.usesGlass, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else {return .windowBackgroundColor}
+        let dark = appearance.bestMatch(from:[.aqua,.darkAqua]) == .darkAqua
+        let gray:CGFloat = dark ? 0.22 : 0.84
+        let glass = NSColor(srgbRed:gray,green:gray,blue:gray,alpha:1)
+        if preferences.bool("glassFollowsSystem") {return glass}
+        let opacity = preferences.number("glassOpacity")
+        var background = glass
+        appearance.performAsCurrentDrawingAppearance {
+            background = glass.blended(withFraction:opacity,of:.windowBackgroundColor) ?? glass
+        }
+        return background
+    }
 }
 
 enum AppAccent {
@@ -34,19 +48,31 @@ enum AppAccent {
     static let choices = [("system",L10n.text(.settings,"appearance.choices")),("blue",L10n.text(.settings,"appearance.choices.4")),("purple",L10n.text(.settings,"appearance.choices.5")),("pink",L10n.text(.settings,"appearance.choices.6")),("red",L10n.text(.settings,"appearance.choices.7")),("orange",L10n.text(.settings,"appearance.choices.8")),("yellow",L10n.text(.settings,"appearance.choices.9")),("green",L10n.text(.settings,"appearance.choices.10")),("gray",L10n.text(.settings,"appearance.choices.11")),("custom",L10n.text(.settings,"appearance.render.text.2"))]
     static var selection: String {SettingsStorage.defaults.string(forKey:"accentStyle") ?? "system"}
     static var color: NSColor {color(for:selection)}
-    static let selectedTextBackground = NSColor(name:nil) { _ in
-        selection == "system" ? .selectedTextBackgroundColor : color.withAlphaComponent(0.32)
-    }
     static let insertionPoint = NSColor(name:nil) { _ in
         selection == "system" ? .textInsertionPointColor : foregroundColor
     }
-    static var textOnFill:NSColor {
-        guard let rgb = color.usingColorSpace(NativeAccentTint.workingSpace) else {return .alternateSelectedControlTextColor}
+    static var textOnFill:NSColor {textColor(on:color)}
+    static func textColor(on fill:NSColor) -> NSColor {
+        guard let rgb = fill.usingColorSpace(NativeAccentTint.workingSpace) else {return .alternateSelectedControlTextColor}
         let luminance = 0.2126*rgb.redComponent + 0.7152*rgb.greenComponent + 0.0722*rgb.blueComponent
         return luminance > 0.179 ? .black : .white
     }
+    static func textSelection(in appearance:NSAppearance,active:Bool,background:NSColor) -> (fill:NSColor,text:NSColor) {
+        guard active else {return (.unemphasizedSelectedTextBackgroundColor,.unemphasizedSelectedTextColor)}
+        guard selection != "system" else {return (.selectedTextBackgroundColor,.selectedTextColor)}
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let accent = foregroundColor(color,for:appearance,increasedContrast:highContrast,backgroundColor:background)
+        var fill = accent
+        appearance.performAsCurrentDrawingAppearance {
+            fill = background.blended(withFraction:highContrast ? 0.55 : 0.36,of:accent) ?? accent
+        }
+        return (fill,textColor(on:fill))
+    }
     // 文字使用独立动态色（固定对象身份以避免属性字典反复新建）；原取样色继续用于按钮、色点和填充。
     static let foregroundColor = NSColor(name:nil) {appearance in foregroundColor(color,for:appearance)}
+    static let bubbleForegroundColor = NSColor(name:nil) {appearance in
+        foregroundColor(color,for:appearance,backgroundColor:AppAppearance.bubbleTextBackground)
+    }
     static func foregroundColor(_ base:NSColor,for appearance:NSAppearance,increasedContrast:Bool = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,backgroundColor:NSColor = .windowBackgroundColor) -> NSColor {
         var source = [CGFloat](), background = [CGFloat]()
         appearance.performAsCurrentDrawingAppearance {

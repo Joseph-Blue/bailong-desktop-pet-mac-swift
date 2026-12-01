@@ -8,8 +8,11 @@ enum LinkAppearance {
     static var attributes:[NSAttributedString.Key:Any] {
         [.foregroundColor:AppAccent.foregroundColor,.underlineStyle:NSUnderlineStyle.single.rawValue,.cursor:NSCursor.pointingHand]
     }
-    static func attributes(for url:URL) -> [NSAttributedString.Key:Any] {
-        var value = attributes; value[.link] = url; return value
+    static func attributes(for url:URL,color:NSColor = AppAccent.foregroundColor) -> [NSAttributedString.Key:Any] {
+        var value = attributes
+        value[.foregroundColor] = color
+        value[.link] = url
+        return value
     }
     static func cursor(at point:NSPoint,in root:NSView) -> NSCursor {
         var hit = root.hitTest(root.convert(point,to:root.superview))

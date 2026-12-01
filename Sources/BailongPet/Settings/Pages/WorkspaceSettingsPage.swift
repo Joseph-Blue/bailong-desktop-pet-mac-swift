@@ -125,7 +125,7 @@ struct AdvancedSettingsView: View {
         }
     }
     private func heading(_ key: String,_ symbol: String) -> some View {
-        Label(settingsText(key),systemImage:symbol).id(settingsText(key))
+        SettingsGroupHeading(settingsText(key), systemImage: symbol)
     }
     private func action(_ title: String,_ button: String,detail: String? = nil,role: ButtonRole? = nil,perform: @escaping () -> Void) -> some View {
         SettingsField(title:settingsText(title),detail:detail.map(settingsText)) { Button(settingsText(button),role:role,action:perform) }

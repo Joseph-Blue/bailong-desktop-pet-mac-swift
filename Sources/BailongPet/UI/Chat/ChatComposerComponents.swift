@@ -2,14 +2,16 @@ import AppKit
 
 // 纯展示组件：会话选择、设置与操作由调用方持有。
 final class ChatReadOnlyModelField: ModelSummaryButton {
-    override var preservesProviderIconColor:Bool {true}
     init() {
         super.init(frame:.zero)
-        isEnabled = false
+        isBordered = false
+        alignment = .left
         image = NSImage(systemSymbolName:"lock",accessibilityDescription:L10n.text(.conversation,"composerControls.accessibilityDescription")); imagePosition = .imageTrailing
         setAccessibilityRole(.staticText)
     }
     required init?(coder:NSCoder) {fatalError()}
+    override var acceptsFirstResponder:Bool {false}
+    override func mouseDown(with event:NSEvent) {nextResponder?.mouseDown(with:event)}
     func update(settings:DesktopReply.Settings?,conversation:Conversation?,notice:DesktopConversationSession.ModelNotice?,hookModel:String? = nil) {
         if let settings {
             let effort = settings.effort.map(ChatModelSettings.effortName) ?? L10n.text(.conversation,"composerControls.effort")
@@ -36,7 +38,6 @@ final class ChatReadOnlyModelField: ModelSummaryButton {
             setHoverHelp(title) { [weak self] in self?.hasTruncatedTitle == true }
         }
         setAccessibilityLabel(L10n.text(.conversation,hookModel == nil ? "composerControls.update.text.7" : "composerControls.hookModel"))
-        setAccessibilityValue(hookModel)
         setAccessibilityHelp(hoverHelp)
     }
 }

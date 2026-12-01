@@ -21,11 +21,8 @@ struct ActivitySettingsPage: View {
     var body: some View {
         Section {
             ForEach(PetGestureSetting.all, id: \.key) { gesture in
-                SettingsField(title: gesture.title) {
-                    HStack {
-                        if let help = gesture.help { HoverHelpIcon(label: gesture.title, message: help).frame(width: 15,height: 15) }
-                        SettingsChoice(title: gesture.title, options: PetGestureSetting.actions, selection: preferences.choiceBinding(gesture.key), width: 240)
-                    }
+                SettingsField(title: gesture.title, help: gesture.help) {
+                    SettingsChoice(title: gesture.title, options: PetGestureSetting.actions, selection: preferences.choiceBinding(gesture.key), width: 240)
                 }
             }
             if preferences.bool("bubbleMotion") {
@@ -34,7 +31,7 @@ struct ActivitySettingsPage: View {
                     slider("dragTiltIntensity", range: PetPreferences.dragTiltIntensityRange, step: 5, suffix: "%", detail: true)
                 }
             }
-        } header: { Label(PetGestureSetting.group, systemImage: "computermouse").id(PetGestureSetting.group) }
+        } header: { SettingsGroupHeading(PetGestureSetting.group, systemImage: "computermouse") }
         Section {
             toggle("sideDockEnabled")
             if preferences.bool("sideDockEnabled") { slider("sideExposurePercent", range: 40...85, step: 5, suffix: "%") }
@@ -68,13 +65,13 @@ struct ActivitySettingsPage: View {
                     ForEach(clips, id: \.id) { clip in
                         ClipPlaybackSettings(preferences: preferences, clip: clip, weighted: weighted, onPreview: onPreview).id(clip.id)
                     }
-                } header: { Label(title, systemImage: "film").id(title) }
+                } header: { SettingsGroupHeading(title, systemImage: "film") }
             }
         }
     }
     private func heading(_ key: String, _ symbol: String) -> some View {
         let title = settingsText("activity." + key)
-        return Label(title,systemImage: symbol).id(title)
+        return SettingsGroupHeading(title, systemImage: symbol)
     }
     private func toggle(_ key: String, detail: Bool = false) -> some View {
         let title = settingsText("activity." + key + ".title")
@@ -115,14 +112,17 @@ struct ClipPlaybackSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             LabeledContent(clip.title) {
-                Text(settingsText("activity.caption")).foregroundStyle(.secondary)
-                SettingsChoice(title: clip.title + settingsText("activity.speed"), options: ActivitySettingsPage.speedOptions,
-                               selection: Binding(get: { String(preferences.clipSpeed(clip.id)) }, set: { value in
-                                   if let speed = Double(value) { preferences.setSpeed(speed, for: clip.id) }
-                               }), width: 100)
-                Button { onPreview(clip) } label: { Label(settingsText("settingsForm.animationPreviewButton.button"), systemImage: "play.fill") }
-                    .accessibilityLabel(settingsText("settingsForm.animationPreviewButton.button") + clip.title)
+                HStack(alignment: .center, spacing: 8) {
+                    Text(settingsText("activity.caption")).foregroundStyle(.secondary).fixedSize()
+                    SettingsChoice(title: clip.title + settingsText("activity.speed"), options: ActivitySettingsPage.speedOptions,
+                                   selection: Binding(get: { String(preferences.clipSpeed(clip.id)) }, set: { value in
+                                       if let speed = Double(value) { preferences.setSpeed(speed, for: clip.id) }
+                                   }), width: 100)
+                    Button { onPreview(clip) } label: { Label(settingsText("settingsForm.animationPreviewButton.button"), systemImage: "play.fill") }
+                        .accessibilityLabel(settingsText("settingsForm.animationPreviewButton.button") + clip.title)
+                }
             }
+            .labeledContentStyle(SettingsFieldStyle())
             if weighted {
                 let range = PetPreferences.clipWeightRange(clip.id)
                 LabeledContent(settingsText("settingsForm.slider")) {
@@ -130,6 +130,7 @@ struct ClipPlaybackSettings: View {
                         value: Binding(get: { preferences.weight(clip.id) }, set: { preferences.setWeight(Int($0), for: clip.id) }),
                         range: Double(range.lowerBound)...Double(range.upperBound))
                 }
+                .labeledContentStyle(SettingsFieldStyle())
             }
         }
     }

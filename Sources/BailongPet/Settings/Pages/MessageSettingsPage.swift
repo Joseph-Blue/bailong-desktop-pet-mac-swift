@@ -223,12 +223,8 @@ enum MessageSettingsPage {
                         }
                     }
                 } header: {
-                    Label {
-                        Text(group.title)
-                    } icon: {
-                        if let image = group.image?() { Image(nsImage:image).resizable().scaledToFit().frame(width:15,height:15) }
-                        else if let symbol = group.symbol { Image(systemName:symbol) }
-                    }.id(group.title)
+                    let icon = group.image?().map { Image(nsImage: $0) } ?? group.symbol.map { Image(systemName: $0) }
+                    SettingsGroupHeading(group.title, icon: icon)
                 } footer: { if let detail = group.detail { Text(detail) } }
             }
         }
@@ -245,11 +241,8 @@ enum MessageSettingsPage {
                     }
                 }
             case let .choice(key,options,width):
-                SettingsField(title:row.title,detail:row.detail) {
-                    HStack {
-                        if let help = row.help { HoverHelpIcon(label:row.title,message:help).frame(width:15,height:15) }
-                        SettingsChoice(title:row.title,options:options,selection:preferences.choiceBinding(key),width:width)
-                    }
+                SettingsField(title:row.title,detail:row.detail,help:row.help) {
+                    SettingsChoice(title:row.title,options:options,selection:preferences.choiceBinding(key),width:width)
                 }
             case let .slider(key,suffix,minimumLabel):
                 if topic != nil, let value = row.quickValue {
