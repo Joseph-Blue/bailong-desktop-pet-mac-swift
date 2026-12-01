@@ -178,7 +178,7 @@ final class ChatComposer: NSObject {
         previewID = identity
         let body = turn?.bodyReference.value()
         let markdown = body.map { $0.final.isEmpty ? $0.messages : $0.final } ?? ""
-        let plain = MarkdownText.render(markdown,font:.systemFont(ofSize:12)).string.split(whereSeparator:{ $0.isWhitespace }).joined(separator:" ")
+        let plain = MarkdownText.render(markdown,font:.systemFont(ofSize:12),renderFormulas:false).string.split(whereSeparator:{ $0.isWhitespace }).joined(separator:" ")
         display.preview = plain.isEmpty ? "" : L10n.text(.conversation,"composerControls.update.text.8") + String(plain.prefix(180)) + (plain.count > 180 ? "…" : "")
         display.previewHelp = String(plain.prefix(200)) + (plain.count > 200 ? "..." : "")
     }

@@ -13,15 +13,15 @@ final class AccentMenuRows: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu:NSMenu) {
         prepare(menu)
     }
-    func prepare(_ menu:NSMenu,picker:NSPopUpButton? = nil) {
+    func prepare(_ menu:NSMenu) {
         let custom = AppAccent.selection != "system"
         let hasImages = menu.items.contains {$0.image != nil}
         for item in menu.items where !item.isSeparatorItem {
             if TextContextMenu.isSystemInputItem(item) {continue}
             if let row = item.view as? AccentMenuRow {
-                if custom {row.picker = picker; row.update(item, highlighted:item.isHighlighted)} else {item.view = nil}
+                if custom {row.update(item, highlighted:item.isHighlighted)} else {item.view = nil}
             } else if custom && item.view == nil {
-                item.view = AccentMenuRow(item:item,font:menu.font ?? .menuFont(ofSize:0),hasImages:hasImages,picker:picker)
+                item.view = AccentMenuRow(item:item,font:menu.font ?? .menuFont(ofSize:0),hasImages:hasImages)
             }
         }
     }
@@ -33,24 +33,13 @@ final class AccentMenuRows: NSObject, NSMenuDelegate {
     }
 }
 
-class AccentPopUpButton:NSPopUpButton,NSMenuDelegate {
-    override init(frame:NSRect = .zero,pullsDown:Bool = false) {
-        super.init(frame:frame,pullsDown:pullsDown)
-        menu?.delegate = self
-    }
-    required init?(coder:NSCoder) {fatalError()}
-    func menuNeedsUpdate(_ menu:NSMenu) {AccentMenuRows.shared.prepare(menu,picker:self)}
-    func menu(_ menu:NSMenu,willHighlight item:NSMenuItem?) {AccentMenuRows.shared.menu(menu,willHighlight:item)}
-}
-
 private final class AccentMenuRow: NSView {
     private static let iconSide:CGFloat = 15
     private let host = NSHostingView(rootView:AnyView(EmptyView()))
     private let hasImages:Bool
-    weak var picker:NSPopUpButton?
 
-    init(item:NSMenuItem,font:NSFont,hasImages:Bool,picker:NSPopUpButton?) {
-        self.hasImages = hasImages; self.picker = picker
+    init(item:NSMenuItem,font:NSFont,hasImages:Bool) {
+        self.hasImages = hasImages
         let titleWidth = Self.title(for:item,font:font).size().width
         let shortcut = Self.shortcut(for:item)
         let trailing = shortcut.isEmpty ? 20 : (shortcut as NSString).size(withAttributes:[.font:font]).width + 22
@@ -136,9 +125,6 @@ private final class AccentMenuRow: NSView {
               item.isEnabled,let menu = item.menu else {return}
         let index = menu.index(of:item)
         menu.cancelTracking()
-        if let picker {
-            picker.select(item)
-            picker.sendAction(picker.action,to:picker.target)
-        } else {menu.performActionForItem(at:index)}
+        menu.performActionForItem(at:index)
     }
 }

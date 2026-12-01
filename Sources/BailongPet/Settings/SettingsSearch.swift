@@ -177,13 +177,13 @@ struct SettingsResultsView: View {
                         .onTapGesture { model.onOpen(entry) }
                         .accessibilityAction { model.onOpen(entry) }.help(entry.title + "\n" + path)
                     }
-                }.listStyle(.plain).focused($focused).accessibilityLabel(settingsText("search.text"))
+                }.listStyle(.plain).petAccentTint().focused($focused).accessibilityLabel(settingsText("search.text"))
                 .overlay(alignment:.top) { if model.entries.isEmpty { Text(settingsText("search.empty")).foregroundStyle(.secondary).padding(32) } }
                 .onChange(of:model.focusRequest) { _,_ in focused = true }
                 .onChange(of:model.revision) { _,_ in if !model.entries.isEmpty { proxy.scrollTo(0,anchor:.top) } }
                 .onKeyPress(.return) { model.openSelection(); return .handled }
                 .onKeyPress(.escape) { model.onCancel(); return .handled }
             }
-        }.modifier(PetAccentTint())
+        }
     }
 }

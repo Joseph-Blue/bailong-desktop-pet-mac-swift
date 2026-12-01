@@ -57,7 +57,7 @@ final class TranscriptActionBar: NSView {
     private func update() {
         measurement = nil
         host.rootView = AnyView(TranscriptFooter(content: content, expanded: expanded, format: countFormat,
-            toggle: { [weak self] in self?.onToggle?() }).modifier(PetAccentTint()))
+            toggle: { [weak self] in self?.onToggle?() }).modifier(PetTheme()))
     }
     func arrange(width: CGFloat) -> CGFloat {
         if let measurement, measurement.width == width { return measurement.height }
@@ -68,6 +68,7 @@ final class TranscriptActionBar: NSView {
 }
 
 private struct TranscriptFooter: View {
+    @Environment(\.petAccentForeground) private var accentInk
     let content: TranscriptActions
     let expanded: Bool
     let format: TokenCountFormat
@@ -78,7 +79,7 @@ private struct TranscriptFooter: View {
     @ViewBuilder private var status: some View {
         if let ended = content.ended {
             let suffix = String(content.completion.dropFirst(ended.count))
-            (Text(ended).foregroundColor(Color(nsColor:AppAccent.foregroundColor)) + Text(suffix).foregroundColor(.secondary))
+            (Text(ended).foregroundColor(accentInk) + Text(suffix).foregroundColor(.secondary))
                 .font(Font(content.font)).textSelection(.enabled)
         }
     }

@@ -23,18 +23,37 @@ final class BubbleAction: ObservableObject {
 struct BubbleActionControl: View {
     @ObservedObject var action: BubbleAction
     var body: some View {
+        Group {
+            if action.acceptsKeyboardActivation { button } else { button.focusable(false) }
+        }.disabled(!action.isEnabled)
+            .accessibilityLabel(action.accessibilityTitle ?? action.title).help(action.hoverHelp ?? "")
+    }
+    @ViewBuilder private var button: some View {
         let label = HStack(spacing:4) {
             if let image = action.image {
-                Image(nsImage:image).resizable().scaledToFit().frame(width:action.font.pointSize+3,height:action.font.pointSize+3)
+                Image(nsImage:image).renderingMode(image.isTemplate ? .template : .original).resizable().scaledToFit().frame(width:action.font.pointSize+3,height:action.font.pointSize+3)
             }
             if !action.title.isEmpty { Text(action.title) }
         }.font(Font(action.font)).frame(maxWidth:.infinity,maxHeight:.infinity)
-        Group {
-            if action.prominent || action.semanticColor != nil {
-                Button(action:action.perform) { label }.buttonStyle(PetFilledButtonStyle(semantic:action.semanticColor))
-            } else { Button(action:action.perform) { label }.buttonStyle(.bordered) }
-        }.disabled(!action.isEnabled).focusable(action.acceptsKeyboardActivation)
-            .accessibilityLabel(action.accessibilityTitle ?? action.title).help(action.hoverHelp ?? "")
+        if action.prominent || action.semanticColor != nil {
+            Button(action:action.perform) { label }.buttonStyle(PetFilledButtonStyle(semantic:action.semanticColor))
+        } else { Button(action:action.perform) { label }.buttonStyle(BubbleSecondaryButtonStyle()) }
+    }
+}
+
+private struct BubbleSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ViewState private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let fill = !enabled ? 0.06 : configuration.isPressed ? 0.23 : hovered ? 0.18 : 0.12
+        let shape = RoundedRectangle(cornerRadius: 6)
+        configuration.label
+            .foregroundStyle(Color(nsColor: enabled ? .labelColor : .disabledControlTextColor))
+            .background(Color(nsColor:.labelColor).opacity(fill), in: shape)
+            .overlay { if contrast == .increased { shape.strokeBorder(.secondary, lineWidth: 1) } }
+            .contentShape(shape).onHover { hovered = $0 }
     }
 }
 

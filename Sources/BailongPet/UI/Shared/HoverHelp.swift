@@ -66,7 +66,7 @@ private final class HoverHelpTarget: NSResponder {
 private final class HoverHelpPresenter {
     static let shared = HoverHelpPresenter()
     private let panel = NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-    private let host = NSHostingView(rootView:AnyView(EmptyView()))
+    private let host = NSHostingController(rootView:AnyView(EmptyView()))
     private weak var target: HoverHelpTarget?
     private var pending: DispatchWorkItem?
     private var generation = 0
@@ -77,7 +77,7 @@ private final class HoverHelpPresenter {
         panel.hasShadow = true; panel.ignoresMouseEvents = true; panel.level = .statusBar
         panel.hidesOnDeactivate = true; panel.animationBehavior = .none
         host.sizingOptions = []
-        panel.contentView = host
+        panel.contentViewController = host
         dismissMonitor = NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.keyDown,.scrollWheel,.leftMouseDragged]) { [weak self] event in
             self?.dismiss(); return event
         }
@@ -124,7 +124,7 @@ private final class HoverHelpPresenter {
                 .padding(.horizontal,9).padding(.vertical,6)
                 .background(.regularMaterial,in:RoundedRectangle(cornerRadius:6))
             host.rootView = AnyView(body)
-            return host.fittingSize
+            return host.sizeThatFits(in: NSSize(width: width + 18, height: .greatestFiniteMagnitude))
         }
         var size = measure(min(naturalWidth,520,screen.width-32))
         if size.height > screen.height-32 { size = measure(min(naturalWidth,screen.width-32)) }

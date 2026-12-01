@@ -16,31 +16,30 @@ struct SettingsSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List(selection: Binding<SettingsSection?>(
-                get: { navigation.section },
-                set: { if let section = $0 { select(section) } }
-            )) {
-                ForEach(SettingsSection.allCases, id: \.self) { section in
-                    Label(section.title, systemImage: section.symbol)
-                        .tag(section)
-                }
+            PetSidebarList(items: SettingsSection.allCases, id: \.self, title: \.title, selection: navigation.section, select: select) { section in
+                Label(section.title, systemImage: section.symbol)
             }
-            .listStyle(.sidebar)
             .accessibilityLabel(L10n.text(.settings, "settingsWindow.text"))
 
             Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                Button(L10n.text(.settings, "settingsWindow.resetButton"), action: restorePage)
+            VStack(spacing: 6) {
+                footerButton(L10n.text(.settings, "settingsWindow.resetButton"), action: restorePage)
                     .disabled(!navigation.canResetPage)
-                Button(L10n.text(.settings, "settingsWindow.resetAll"), role: .destructive, action: restoreAll)
-                Button(L10n.text(.settings, "settingsWindow.closeButton"), action: close)
+                footerButton(L10n.text(.settings, "settingsWindow.resetAll"), role: .destructive, action: restoreAll)
+                footerButton(L10n.text(.settings, "settingsWindow.closeButton"), action: close)
                     .accessibilityLabel(L10n.text(.settings, "settingsWindow.text.2"))
             }
-            .controlSize(.small)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
+            .buttonStyle(PetRegularButtonStyle())
+            .buttonBorderShape(.roundedRectangle(radius: 8))
+            .controlSize(.large)
+            .padding(10)
         }
-        .modifier(PetAccentTint())
+    }
+
+    private func footerButton(_ title: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+        Button(role: role, action: action) {
+            Text(title).frame(maxWidth: .infinity, minHeight: 22)
+        }
     }
 }
 
@@ -64,6 +63,6 @@ struct SettingsWindowContent: View {
                     NativeControl(view:searchField).frame(width:240)
                 }
             }
-        }.modifier(PetAccentTint())
+        }.modifier(PetTheme())
     }
 }

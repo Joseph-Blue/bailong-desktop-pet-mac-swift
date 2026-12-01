@@ -49,7 +49,7 @@ final class QuotaBubbleBody: NSView {
                                  guard let self else { return }
                                  preferences.set(!preferences.bool(PetPreferences.tokenDetailsKey), for: PetPreferences.tokenDetailsKey, from: self)
                              }, detailMounted: { [weak self] in self?.usageDetail = $0 })
-        host.rootView = AnyView(page.frame(width: width, alignment: .leading).fixedSize(horizontal: false, vertical: true).modifier(PetAccentTint()))
+        host.rootView = AnyView(page.frame(width: width, alignment: .leading).fixedSize(horizontal: false, vertical: true).modifier(PetTheme()))
         let height = ceil(host.fittingSize.height)
         host.frame = NSRect(x: 0, y: 0, width: width, height: height)
         priceChange?.invalidate()
@@ -103,6 +103,7 @@ struct SelectableTextBlock: NSViewRepresentable {
 }
 
 private struct QuotaPage: View {
+    @Environment(\.petAccentColor) private var accent
     let overview: QuotaOverview, cachedAt: Date?, failed: Bool, retry: (() -> Void)?, now: Date
     let scale: CGFloat, fontScale: CGFloat, width: CGFloat, resetTab: CGFloat
     let expanded: Bool, format: TokenCountFormat, toggle: () -> Void, detailMounted: (SelectableRichText) -> Void
@@ -166,7 +167,7 @@ private struct QuotaPage: View {
             }
             if let percent = row.remaining {
                 let color: Color = percent <= 5 ? Color(nsColor: .systemRed)
-                    : percent <= 10 ? Color(nsColor: .systemOrange) : .accentColor
+                    : percent <= 10 ? Color(nsColor: .systemOrange) : accent
                 ProgressView(value: percent, total: 100)
                     .progressViewStyle(QuotaProgressStyle(color: color, height: 9 * scale))
                     .accessibilityLabel(row.title)
@@ -176,7 +177,7 @@ private struct QuotaPage: View {
             }
             if let detail = row.detail { Text(detail) }
             if let note = row.footnote { Text(note) }
-            if row.retry, let retry { Button(L10n.text(.usage,"quotaBubbleBody.addQuotaRow.button"), action: retry).buttonStyle(.link) }
+            if row.retry, let retry { Button(L10n.text(.usage,"quotaBubbleBody.addQuotaRow.button"), action: retry).buttonStyle(.link).petAccentTint() }
         }
     }
     private func resetText(_ reset: Date) -> NSAttributedString {
@@ -208,7 +209,7 @@ private struct QuotaPage: View {
         HStack {
             if let provider = overview.apiProvider {
                 if let address = provider.pageURL, let url = URL(string: address) {
-                    Link(destination: url) { Label(L10n.text(.usage,"quotaBubbleBody.addActions.button"), systemImage: "arrow.up.right.square") }
+                    Link(destination: url) { Label(L10n.text(.usage,"quotaBubbleBody.addActions.button"), systemImage: "arrow.up.right.square") }.petAccentTint()
                 }
             } else {
                 Menu(overview.management.title) {
@@ -224,7 +225,7 @@ private struct QuotaPage: View {
             Spacer(minLength: 6)
             if let retry {
                 Button(action: retry) { Label(L10n.text(.usage,failed ? "quotaBubbleBody.addQuotaRow.button" : "quotaBubbleBody.addActions.button.2"), systemImage: "arrow.clockwise") }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).petAccentTint()
             }
         }.padding(.vertical, 4 * scale)
     }
@@ -237,7 +238,7 @@ private struct QuotaProgressStyle: ProgressViewStyle {
     func makeBody(configuration: Configuration) -> some View {
         let fraction = CGFloat(configuration.fractionCompleted ?? 0)
         Capsule()
-            .fill(color.opacity(0.16))
+            .fill(.quaternary)
             .overlay {
                 GeometryReader { geometry in
                     Capsule()

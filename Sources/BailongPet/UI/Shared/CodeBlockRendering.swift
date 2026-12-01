@@ -99,6 +99,6 @@ final class CodeBlockToolbar: NSHostingView<AnyView> {
     private static func button(_ content: CodeBlockContent) -> AnyView {
         let label = L10n.text(.conversation, "codeBlockRendering.label")
         return AnyView(ReportCopyButton(title: label, value: { content.code }, didCopy: { _ in })
-            .labelStyle(.iconOnly).buttonStyle(.borderless).help(label).modifier(PetAccentTint()))
+            .labelStyle(.iconOnly).buttonStyle(.borderless).help(label))
     }
 }

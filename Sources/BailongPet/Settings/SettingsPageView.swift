@@ -31,6 +31,7 @@ struct SettingsPageView<Rows: View>: View {
         ScrollViewReader { proxy in
             Form { rows() }
                 .formStyle(.grouped)
+                .buttonStyle(PetRegularButtonStyle())
                 .contentMargins(.horizontal, 24, for: .scrollContent)
                 .task(id: location.target) {
                     guard let target = location.target else { return }
@@ -42,7 +43,6 @@ struct SettingsPageView<Rows: View>: View {
                 .frame(maxWidth: 780 + 48)
                 .frame(maxWidth: .infinity)
         }
-        .modifier(PetAccentTint())
     }
 }
 
@@ -88,7 +88,7 @@ struct SettingsField<Control: View>: View {
             VStack(alignment: .leading, spacing: 3) {
                 SettingsFieldTitle(title: title, help: help)
                 if let detail {
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                    Text(detail).font(.caption).lineSpacing(3).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -104,7 +104,7 @@ struct SettingsFieldStyle: LabeledContentStyle {
         HStack(alignment: .center, spacing: 24) {
             configuration.label.frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
             configuration.content
-        }
+        }.frame(minHeight: 24)
     }
 }
 
@@ -133,7 +133,7 @@ private struct SettingsSliderRow<Field: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
-            field().labelsHidden().monospacedDigit().multilineTextAlignment(.trailing).frame(width: 54)
+            field().petFormTextField().labelsHidden().monospacedDigit().multilineTextAlignment(.trailing).frame(width: 54)
             Text(unit).font(.caption).foregroundStyle(.secondary).fixedSize()
                 .frame(minWidth: 24, alignment: .leading).accessibilityHidden(unit.isEmpty)
             VStack(spacing: 2) {
@@ -224,57 +224,32 @@ struct SettingsChoice: View {
     let options: [(String, String)]
     @Binding var selection: String
     var width: CGFloat = 190
-    var body: some View {
-        if options.contains(where: { $0.1.contains("\t") }) {
-            TabbedPreferenceMenu(title: title, options: options, selection: $selection).frame(width: width)
-        } else {
-            Picker(title, selection: $selection) {
-                ForEach(options, id: \.0) { Text($0.1).tag($0.0) }
-            }.settingsPopUp(maxWidth: width)
+    private var shortcutAttributes: [NSAttributedString.Key: Any]? {
+        guard options.contains(where: { $0.1.contains("\t") }) else { return nil }
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let widths = options.map { option -> CGFloat in
+            let first = option.1.components(separatedBy: "\t")[0] as NSString
+            return first.size(withAttributes: [.font: font]).width
         }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.tabStops = [NSTextTab(textAlignment: .left, location: max(64, (widths.max() ?? 0) + 24))]
+        return [.paragraphStyle: paragraph, .font: font]
+    }
+
+    var body: some View {
+        let attributes = shortcutAttributes
+        Picker(title, selection: $selection) {
+            ForEach(options, id: \.0) { key, label in
+                if let attributes {
+                    Text(AttributedString(NSAttributedString(string: label, attributes: attributes))).tag(key)
+                } else { Text(label).tag(key) }
+            }
+        }.settingsPopUp(maxWidth: width)
     }
 }
 
 extension View {
     func settingsPopUp(maxWidth: CGFloat) -> some View {
-        pickerStyle(.menu).labelsHidden()
-            .frame(maxWidth: maxWidth, alignment: .trailing)
-    }
-}
-
-private struct TabbedPreferenceMenu: NSViewRepresentable {
-    let title: String
-    let options: [(String, String)]
-    @Binding var selection: String
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeNSView(context: Context) -> NSPopUpButton {
-        let menu = AccentPopUpButton()
-        menu.target = context.coordinator
-        menu.action = #selector(Coordinator.selectItem(_:))
-        return menu
-    }
-    func updateNSView(_ menu: NSPopUpButton, context: Context) {
-        let titles = options.map(\.1)
-        if menu.itemTitles != titles {
-            menu.removeAllItems()
-            menu.addItems(withTitles: titles)
-            let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
-            let widths = titles.map { (($0.components(separatedBy: "\t")[0]) as NSString).size(withAttributes: [.font: font]).width }
-            let style = NSMutableParagraphStyle()
-            style.tabStops = [NSTextTab(textAlignment: .left, location: max(64, (widths.max() ?? 0) + 24))]
-            for item in menu.itemArray {
-                item.attributedTitle = NSAttributedString(string: item.title, attributes: [.paragraphStyle: style, .font: font])
-            }
-        }
-        menu.setAccessibilityLabel(title)
-        menu.selectItem(at: options.firstIndex { $0.0 == selection } ?? -1)
-        context.coordinator.select = { index in
-            if options.indices.contains(index) { selection = options[index].0 }
-        }
-    }
-    final class Coordinator: NSObject {
-        var select: ((Int) -> Void)?
-        @objc func selectItem(_ menu: NSPopUpButton) { select?(menu.indexOfSelectedItem) }
+        petFormPicker().frame(maxWidth: maxWidth, alignment: .trailing)
     }
 }

@@ -356,17 +356,17 @@ private struct UpdateView: View {
                 if checker.failure != nil {
                     download
                     closeButton
-                    retry.keyboardShortcut(.defaultAction)
+                    retry.keyboardShortcut(.defaultAction).petAccentTint()
                 } else {
                     retry
                     closeButton
-                    if checker.checking { download } else { download.keyboardShortcut(.defaultAction) }
+                    if checker.checking { download } else { download.keyboardShortcut(.defaultAction).petAccentTint() }
                 }
             }
         }.frame(maxWidth:.infinity,alignment:.leading).padding(24).frame(width:600).fixedSize(horizontal:false,vertical:true)
         .onChange(of:display.expanded) { _,_ in DispatchQueue.main.async(execute:resize) }
         .onReceive(checker.objectWillChange) { _ in DispatchQueue.main.async(execute:resize) }
-        .modifier(PetAccentTint())
+        .modifier(PetTheme())
     }
 }
 

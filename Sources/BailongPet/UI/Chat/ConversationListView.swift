@@ -64,22 +64,19 @@ struct HistorySidebar: View {
     let delete: (String) -> Void
 
     var body: some View {
-        List(selection: Binding<String?>(get: { state.selection }, set: { key in
-            if let key, key != state.selection { select(key) }
-        })) {
-            ForEach(state.rows) { row in
-                ConversationRowLabel(row: row, query: state.query)
-                    .tag(row.id)
-                    .simultaneousGesture(TapGesture().onEnded { if state.selection == row.id { revealMatch() } })
-                    .contextMenu {
-                        Button(L10n.text(.conversation, "chatWindow.conversationMenu.text")) { rename(row.id) }
-                        Button(L10n.text(.conversation, "chatWindow.conversationMenu.text.2")) { sync(row.id) }.disabled(!row.canSyncTitle)
-                        Divider()
-                        Button(L10n.text(.conversation, "chatWindow.toolbar.label.4"), role: .destructive) { delete(row.id) }.disabled(state.readOnly)
-                    }
-            }
+        PetSidebarList(items: state.rows, id: \.id, title: \.title, selection: state.selection, select: { key in
+            if key == state.selection { revealMatch() } else { select(key) }
+        }) { row in
+            ConversationRowLabel(row: row, query: state.query)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .contextMenu {
+                    Button(L10n.text(.conversation, "chatWindow.conversationMenu.text")) { rename(row.id) }
+                    Button(L10n.text(.conversation, "chatWindow.conversationMenu.text.2")) { sync(row.id) }.disabled(!row.canSyncTitle)
+                    Divider()
+                    Button(L10n.text(.conversation, "chatWindow.toolbar.label.4"), role: .destructive) { delete(row.id) }.disabled(state.readOnly)
+                }
         }
-        .listStyle(.sidebar)
         .overlay(alignment: .top) {
             if !state.query.isEmpty && state.rows.isEmpty {
                 Text(L10n.text(.conversation, "chatWindow.noSearchResults")).foregroundStyle(.secondary).padding()
@@ -87,7 +84,6 @@ struct HistorySidebar: View {
         }
         .accessibilityLabel(state.query.isEmpty ? L10n.text(.conversation, "chatWindow.text")
                             : L10n.format(.conversation, "chatWindow.refreshList.text", String(state.rows.count)))
-        .modifier(PetAccentTint())
     }
 }
 
@@ -106,17 +102,32 @@ struct HistoryWindowContent: View {
                     ToolbarItemGroup(placement:.primaryAction) {
                         Button(action:newChat) { Label(L10n.text(.conversation,"chatWindow.toolbar.label.2"),systemImage:"square.and.pencil") }
                         Button(action:chooseFolder) { Label(L10n.text(.conversation,"chatWindow.toolbar.label.3"),systemImage:"folder") }
+                    }
+                    #if BAILONG_SDK_GLASS
+                    if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement:.primaryAction) }
+                    #endif
+                    ToolbarItemGroup(placement:.primaryAction) {
                         Button(action:openCodex) {
                             Label { Text(ChatInputState.jumpToCodexTitle) } icon: { if let image = AppIcons.openAI { Image(nsImage:image) } }
                         }
                         Button(action:reveal) {
                             Label { Text(L10n.text(.conversation,"chatWindow.toolbar.label.5")) } icon: { Image(nsImage:AppIcons.finder) }
                         }
+                    }
+                    #if BAILONG_SDK_GLASS
+                    if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement:.primaryAction) }
+                    #endif
+                    ToolbarItem(placement:.primaryAction) {
                         Button(action:delete) { Label(L10n.text(.conversation,"chatWindow.toolbar.label.4"),systemImage:"trash") }
                             .disabled(state.readOnly || !state.canDelete)
+                    }
+                    #if BAILONG_SDK_GLASS
+                    if #available(macOS 26.0, *) { ToolbarSpacer(.flexible, placement:.primaryAction) }
+                    #endif
+                    ToolbarItem(placement:.primaryAction) {
                         NativeControl(view:search).frame(width:220)
                     }
                 }
-        }.modifier(PetAccentTint())
+        }.modifier(PetTheme())
     }
 }

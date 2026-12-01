@@ -5,14 +5,17 @@ struct ProjectHooksView: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Text(hooks.status).font(.callout).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .help(hooks.detail)
-            Menu("项目 Hook") {
+            VStack(alignment:.leading,spacing:3) {
+                Text("项目 Hook")
+                Text(hooks.status).font(.caption).lineSpacing(3).foregroundStyle(.secondary).textSelection(.enabled)
+                    .fixedSize(horizontal:false,vertical:true)
+            }.frame(maxWidth:.infinity,alignment:.leading).help(hooks.detail)
+            Menu("管理") {
                 Button("重新检查", action: hooks.recheckHooks).disabled(!hooks.canRecheck)
                 Button("选择项目并检查…", action: hooks.selectHookProject)
                 Button("登记项目 Hook…", action: hooks.installHooks)
-            }.disabled(hooks.checkingHooks).fixedSize()
+            }.menuStyle(.button).buttonStyle(.bordered).menuIndicator(.visible).tint(.primary)
+                .accessibilityLabel("管理项目 Hook").disabled(hooks.checkingHooks).fixedSize()
         }
     }
 }

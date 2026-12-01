@@ -11,6 +11,13 @@ struct WorkspaceFileItem: Identifiable {
     var url: URL? = nil
     var group: GitWorkspaceStatus.Group? = nil
     var diff: WorkspaceDiffTarget? = nil
+
+    static let minimumHeight: CGFloat = 26
+    var row: some View {
+        content.fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: Self.minimumHeight, alignment: .leading)
+    }
 }
 
 private struct FileRowBounds: PreferenceKey {
@@ -57,6 +64,21 @@ struct WorkspaceFileList: View {
     let title: String
     let onDiff: (WorkspaceDiffTarget) -> Void
     @ViewState private var selection: WorkspaceFileItem.ID?
+    init(items: [WorkspaceFileItem], width: CGFloat, maximumHeight: CGFloat, title: String,
+         onDiff: @escaping (WorkspaceDiffTarget) -> Void) {
+        self.items = items
+        self.title = title
+        self.onDiff = onDiff
+        if CGFloat(items.count) * WorkspaceFileItem.minimumHeight >= maximumHeight {
+            height = maximumHeight
+        } else {
+            let scrollbar = NSScroller.preferredScrollerStyle == .legacy
+                ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+            let rows = VStack(spacing: 0) { ForEach(items) { $0.row } }
+                .frame(width: width - scrollbar)
+            height = min(maximumHeight, ceil(NSHostingView(rootView: rows).fittingSize.height))
+        }
+    }
     private func paths(_ group: GitWorkspaceStatus.Group? = nil) -> [String] {
         items.compactMap { group == nil || $0.group == group ? $0.url?.path : nil }
     }
@@ -69,7 +91,7 @@ struct WorkspaceFileList: View {
         VStack(alignment: .trailing, spacing: 4) {
             List(selection: $selection) {
                 ForEach(items) { item in
-                    item.content.contentShape(Rectangle()).tag(item.id)
+                    item.row.contentShape(Rectangle()).tag(item.id)
                         .selectionDisabled(item.url == nil)
                         .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                         .anchorPreference(key: FileRowBounds.self, value: .bounds) { [item.id:$0] }
@@ -94,8 +116,9 @@ struct WorkspaceFileList: View {
                         }
                         .simultaneousGesture(TapGesture(count:2).onEnded { if let url = item.url { WorkspaceFileMenu.reveal(url) } })
                 }
-            }.listStyle(.plain).environment(\.defaultMinListRowHeight, 0).scrollContentBackground(.hidden)
-                .accessibilityLabel(title).frame(height:height)
+            }.listStyle(.plain).contentMargins(.vertical, 0, for: .scrollContent)
+                .petAccentTint().environment(\.defaultMinListRowHeight, 0).scrollContentBackground(.hidden)
+                .accessibilityLabel(title).frame(minHeight:0, idealHeight:height, maxHeight:height, alignment:.top)
                 .overlayPreferenceValue(FileRowBounds.self) { anchors in
                     GeometryReader { proxy in
                         let rects = anchors.mapValues { proxy[$0] }
@@ -187,13 +210,13 @@ final class TurnFileEditsDetails:NSViewController {
             let name = (edit.path as NSString).lastPathComponent
             let row = WorkspaceFileRow(title: repeatedNames.contains(name) ? edit.path : name,
                 symbol:"doc",color:.secondaryLabelColor,detail:edit.path,lines:edit.lines,countWidths:countWidths)
-            return WorkspaceFileItem(id:.file(edit.path,nil,nil),content:AnyView(row.frame(height:32)),
+            return WorkspaceFileItem(id:.file(edit.path,nil,nil),content:AnyView(row),
                 url:URL(fileURLWithPath:edit.path,relativeTo:base).standardizedFileURL,
                 diff:.turn(directory:base,edits:edits,path:edit.path))
         }
-        let list = WorkspaceFileList(items:items,height:min(340,max(32,CGFloat(edits.count)*34)),
+        let list = WorkspaceFileList(items:items,width:424,maximumHeight:340,
             title:L10n.text(.workspace,"workspaceFileList.loadView.text"),onDiff:onDiff)
-        let host = NSHostingView(rootView:list.padding(8).frame(width:440).modifier(PetAccentTint()))
+        let host = NSHostingView(rootView:list.padding(8).frame(width:440).modifier(PetTheme()))
         preferredContentSize = host.fittingSize; host.setFrameSize(preferredContentSize); view = host
     }
 }

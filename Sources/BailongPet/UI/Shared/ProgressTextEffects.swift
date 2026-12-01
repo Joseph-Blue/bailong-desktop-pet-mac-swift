@@ -108,6 +108,7 @@ final class ProgressLabel: ObservableObject {
         self.anchor = anchor
         attributedStringValue = NSAttributedString(string:text)
     }
+    var text: Text { Text(AttributedString(attributedStringValue)).font(Font(font)) }
     var fittingWidth: CGFloat { ceil((stringValue as NSString).size(withAttributes:[.font:font]).width) }
     var hasTruncatedText: Bool { anchor.bounds.width > 0 && fittingWidth > anchor.bounds.width }
 }
@@ -116,7 +117,7 @@ struct ProgressLabelText: View {
     @ObservedObject var label: ProgressLabel
     var lineLimit: Int? = 1
     var body: some View {
-        Text(AttributedString(label.attributedStringValue)).font(Font(label.font)).foregroundStyle(Color(nsColor:label.textColor))
+        label.text.foregroundStyle(Color(nsColor:label.textColor))
             .lineLimit(lineLimit).frame(maxWidth:.infinity,alignment:.leading)
             .background(FlexibleNativeControl(view:label.anchor).allowsHitTesting(false))
     }

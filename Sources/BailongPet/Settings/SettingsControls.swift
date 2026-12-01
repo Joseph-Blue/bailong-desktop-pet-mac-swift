@@ -4,7 +4,24 @@ import AppKit
 enum SettingsTemplateTokens {
     struct Item {
         let setting:String, name:String, token:String, keyEquivalent:String
-        let color:NSColor
+        let roleColor: NSColor?
+        var color: NSColor {
+            let accent = AppAccent.color
+            return NSColor(name: nil) { appearance in
+                let owner = AppAccent.foregroundColor(accent, for: appearance)
+                guard let roleColor else { return owner }
+                var ink = roleColor
+                appearance.performAsCurrentDrawingAppearance {
+                    if let a = owner.usingColorSpace(.sRGB), let b = roleColor.usingColorSpace(.sRGB) {
+                        let distance = abs(a.hueComponent - b.hueComponent)
+                        if a.saturationComponent > 0.2 && min(distance, 1-distance) < 0.07 {
+                            ink = AppAccent.foregroundColor(.systemTeal, for: appearance)
+                        }
+                    }
+                }
+                return ink
+            }
+        }
         let image:() -> NSImage?
         var title:String {L10n.text(.settings,"settingsControls.item.text")+name+"："}
     }
@@ -15,11 +32,11 @@ enum SettingsTemplateTokens {
         }
     }
     static let items: [Item] = [
-        Item(setting:"ownerName",name:L10n.text(.settings,"settingsControls.ink.name"),token:TemplateSyntax.userName,keyEquivalent:"1",color:ink((0.48,0.22,0.62),(0.83,0.62,1)),
+        Item(setting:"ownerName",name:L10n.text(.settings,"settingsControls.ink.name"),token:TemplateSyntax.userName,keyEquivalent:"1",roleColor:nil,
              image:{NSImage(systemSymbolName:"person.crop.circle",accessibilityDescription:nil)}),
-        Item(setting:"petName",name:L10n.text(.settings,"settingsControls.ink.name.2"),token:TemplateSyntax.petName,keyEquivalent:"2",color:ink((0.62,0.27,0.02),(1,0.72,0.40)),
+        Item(setting:"petName",name:L10n.text(.settings,"settingsControls.ink.name.2"),token:TemplateSyntax.petName,keyEquivalent:"2",roleColor:ink((0.62,0.27,0.02),(1,0.72,0.40)),
              image:{AppIcons.petAvatarTemplate}),
-        Item(setting:"customAddress",name:L10n.text(.settings,"identity.names.5"),token:TemplateSyntax.customAddress,keyEquivalent:"3",color:ink((0.12,0.34,0.68),(0.45,0.73,1)),
+        Item(setting:"customAddress",name:L10n.text(.settings,"identity.names.5"),token:TemplateSyntax.customAddress,keyEquivalent:"3",roleColor:ink((0.12,0.34,0.68),(0.45,0.73,1)),
              image:{NSImage(systemSymbolName:"person.text.rectangle",accessibilityDescription:nil)})
     ]
     static func ranges(in text:String, apply:(NSRange,NSColor)->Void) {
@@ -39,6 +56,18 @@ final class SettingsTemplateField: NSTextField {
         get {SettingsTokenFieldCell.self}
         set {}
     }
+    private(set) lazy var tokenEditor: SettingsTemplateEditor = {
+        let storage = NSTextStorage()
+        let manager = SettingsTokenLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        storage.addLayoutManager(manager)
+        manager.addTextContainer(container)
+        let editor = SettingsTemplateEditor(frame: .zero, textContainer: container)
+        editor.isFieldEditor = true
+        editor.isRichText = false
+        editor.allowsUndo = true
+        return editor
+    }()
     var allowsTokens = true
     func refreshHighlight() {
         if let editor = currentEditor() as? SettingsTemplateEditor {editor.refreshHighlight(); return}
@@ -111,11 +140,7 @@ final class SettingsTemplateEditor: AppTextView, TemplateContextMenu {
     override func paste(_ sender:Any?) {pasteAsPlainText(sender)}
     override func didChangeText() {super.didChangeText(); refreshHighlight()}
     func refreshHighlight() {
-        guard !hasMarkedText(), let container = textContainer else {return}
-        if !(layoutManager is SettingsTokenLayoutManager) {
-            container.replaceLayoutManager(SettingsTokenLayoutManager())
-        }
-        guard let layoutManager = layoutManager as? SettingsTokenLayoutManager else {return}
+        guard !hasMarkedText(), let layoutManager = layoutManager as? SettingsTokenLayoutManager else {return}
         layoutManager.showsTokens = allowsTokens
         let whole = NSRange(location:0,length:(string as NSString).length)
         layoutManager.removeTemporaryAttribute(.foregroundColor,forCharacterRange:whole)

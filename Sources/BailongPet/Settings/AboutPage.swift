@@ -151,10 +151,47 @@ struct AboutSettingsView: View {
                         .labelStyle(.iconOnly).buttonStyle(.borderless).help(L10n.text(.about,"aboutPage.buildContent.text"))
                 }
             }.font(.caption).foregroundStyle(.secondary)
-            AccentSegments(L10n.text(.settings,"sections.about"), options:AboutPageController.Tab.allCases.map { ($0, $0.title) }, selection:$page.tab).fixedSize()
+            AboutTabBar(selection: $page.tab).fixedSize()
             AboutReadingView(content: page.content(for: page.tab), selectable: page.tab == .thirdPartyNotices)
                 .id(page.tab)
-        }.padding(20).modifier(PetAccentTint())
+        }.padding(20)
+    }
+}
+
+private struct AboutTabBar: View {
+    @Binding var selection: AboutPageController.Tab
+    @Environment(\.petAccentColor) private var accent
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let tabs = AboutPageController.Tab.allCases
+
+    private var picker: some View {
+        AccentSegments(L10n.text(.settings,"sections.about"), options: tabs.map { ($0, $0.title) }, selection: $selection)
+    }
+
+    var body: some View {
+        #if BAILONG_SDK_GLASS
+        if #available(macOS 26, *), !reduceTransparency {
+            HStack(spacing: 0) {
+                ForEach(tabs, id: \.self) { tab in
+                    let selected = tab == selection
+                    Button { selection = tab } label: {
+                        Text(tab.title).lineLimit(1).padding(.horizontal, 12).padding(.vertical, 5)
+                            .foregroundStyle(selected ? Color(nsColor: AppAccent.textOnFill) : .primary)
+                            .background(selected ? accent : .clear, in: Capsule())
+                            .contentShape(Capsule())
+                    }.buttonStyle(.plain)
+                }
+            }.padding(3).glassEffect(.regular, in: Capsule())
+                .accessibilityRepresentation { picker }
+                .onMoveCommand { direction in
+                    guard let index = tabs.firstIndex(of: selection) else { return }
+                    if direction == .left, index > 0 { selection = tabs[index-1] }
+                    if direction == .right, index+1 < tabs.count { selection = tabs[index+1] }
+                }
+        } else { picker }
+        #else
+        picker
+        #endif
     }
 }
 

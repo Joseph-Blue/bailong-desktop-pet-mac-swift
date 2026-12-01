@@ -65,7 +65,7 @@ final class DisclosureControl: NSView {
     }
     private func update() {
         host.rootView = AnyView(InlineDisclosure(title: title, font: font, expanded: expanded,
-            accessibilityTitle: accessibilityTitle, toggle: { [weak self] in self?.onToggle?() }).modifier(PetAccentTint()))
+            accessibilityTitle: accessibilityTitle, toggle: { [weak self] in self?.onToggle?() }))
     }
     func preferredSize(maxWidth: CGFloat = 10000) -> NSSize {
         let size = host.sizeThatFits(in: NSSize(width: max(1, maxWidth), height: 10000))

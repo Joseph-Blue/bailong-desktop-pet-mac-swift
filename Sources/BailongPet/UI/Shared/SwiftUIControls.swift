@@ -17,17 +17,24 @@ struct HoverHelpIcon: View {
     var body: some View {
         Image(systemName:"questionmark.circle").resizable().scaledToFit().foregroundStyle(.secondary)
             .background(HoverHelpAnchor(message:message,richMessage:richMessage))
-            .accessibilityLabel(label + L10n.text(.app,"hoverHelp.description")).accessibilityHint(message)
+            .accessibilityLabel(label + L10n.text(.app,"hoverHelp.description")).accessibilityHint(richMessage?.string ?? message)
     }
 }
 
-private struct HoverHelpAnchor: NSViewRepresentable {
+struct HoverHelpAnchor: NSViewRepresentable {
     let message: String
-    let richMessage: NSAttributedString?
-    func makeNSView(context:Context) -> NSView { NSView() }
+    var richMessage: NSAttributedString?
+    final class Anchor: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context:Context) -> NSView { Anchor() }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
     func updateNSView(_ anchor:NSView,context:Context) {
         if let richMessage { anchor.setHoverHelp(richMessage) } else { anchor.hoverHelp = message }
     }
+    static func dismantleNSView(_ view: NSView, coordinator: ()) { view.hoverHelp = nil }
 }
 
 struct ReportCopyButton: View {
@@ -64,21 +71,65 @@ struct ReportCopyButton: View {
 private struct PetAccentKey: EnvironmentKey {
     static let defaultValue = Color(nsColor:.controlAccentColor)
 }
+private struct PetAccentForegroundKey: EnvironmentKey {
+    static let defaultValue = Color(nsColor: AppAccent.foregroundColor)
+}
 extension EnvironmentValues {
+    var petAccentForeground: Color {
+        get { self[PetAccentForegroundKey.self] }
+        set { self[PetAccentForegroundKey.self] = newValue }
+    }
     var petAccentColor: Color {
         get { self[PetAccentKey.self] }
         set { self[PetAccentKey.self] = newValue }
     }
 }
 
-struct PetAccentTint: ViewModifier {
+/// Publish the palette at each hosting root. Controls opt into the app tint individually.
+struct PetTheme: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
     @ViewState private var tint = Color(nsColor: AppAccent.color)
 
     func body(content: Content) -> some View {
-        content.tint(tint).accentColor(tint).environment(\.petAccentColor,tint)
+        let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)!
+        let ink = AppAccent.foregroundColor(NSColor(tint), for: appearance)
+        content.environment(\.petAccentColor,tint)
+            .environment(\.petAccentForeground, Color(nsColor: ink))
             .onReceive(NotificationCenter.default.publisher(for: AppAccent.didChange)) { _ in
                 tint = Color(nsColor: AppAccent.color)
             }
+    }
+}
+
+private struct PetAccentTint: ViewModifier {
+    @Environment(\.petAccentColor) private var accent
+    func body(content: Content) -> some View {
+        content.tint(accent).accentColor(accent)
+    }
+}
+
+extension View {
+    func petAccentTint() -> some View { modifier(PetAccentTint()) }
+
+    func petFormPicker() -> some View {
+        pickerStyle(.menu).menuStyle(.button).buttonStyle(.bordered).labelsHidden()
+            .tint(.primary)
+            .overlay {
+                RoundedRectangle(cornerRadius: 5).strokeBorder(.separator, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    func petFormTextField() -> some View {
+        textFieldStyle(.roundedBorder).petAccentTint()
+    }
+}
+
+/// Keep the native button's keyboard, disabled and pressed states when choosing its resting tint.
+struct PetRegularButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button(configuration).buttonStyle(.bordered)
+            .tint(configuration.role == .destructive ? Color(nsColor: .systemRed) : .primary)
     }
 }
 
@@ -107,7 +158,7 @@ struct AccentSegments<Value: Hashable>: View {
                     } else { Text(text) }
                 }.tag(value)
             }
-        }.pickerStyle(.segmented).labelsHidden().font(Font(font))
+        }.pickerStyle(.segmented).petAccentTint().labelsHidden().font(Font(font))
     }
 }
 
@@ -119,7 +170,7 @@ struct AccentSwitchControl: View {
         self.title = title
         self._isOn = isOn
     }
-    var body: some View { Toggle(title, isOn: $isOn).toggleStyle(.switch).labelsHidden().fixedSize() }
+    var body: some View { Toggle(title, isOn: $isOn).toggleStyle(.switch).petAccentTint().labelsHidden().fixedSize() }
 }
 
 struct ChatSendButton: View {
@@ -206,7 +257,7 @@ struct AccentSlider: View {
     }
 
     var body: some View {
-        track.labelsHidden().accessibilityLabel(title)
+        track.petAccentTint().labelsHidden().accessibilityLabel(title)
             .onMoveCommand { direction in
                 switch direction {
                 case .right, .up: adjust(1)

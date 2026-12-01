@@ -138,7 +138,7 @@ bailong_completed_actions() {
     read -r "answer?选择："
     case "$answer" in
         1) open -R "$1" ;;
-        2) open "$1" ;;
+        2) bailong_stop_running_pet && open "$1" ;;
     esac
 }
 TRAPZERR() {
@@ -149,31 +149,61 @@ TRAPZERR() {
     if [[ -o errexit ]] && (( result != 130 && result != 143 )); then bailong_wait_key; fi
     return "$result"
 }
-# 只终止本次启动的开发程序；正常退出立即收尾，超时才发 SIGKILL。
+bailong_running_pet_pids() {
+    setopt localoptions pipefail
+    local -a selection=(-U "$EUID")
+    # 带上当前 shell，使最后一个目标退出时 ps 仍能成功返回；下方只匹配桌宠。
+    if (( $# )); then selection=(-p "$$,${(j:,:)@}"); fi
+    ps -xww "${selection[@]}" -o uid=,pid=,state=,ucomm=,args= |
+        awk -v owner="$EUID" -v child="$bailong_dev_pid" '
+            $1 != owner || $3 ~ /^Z/ { next }
+            # ^C 也能收回刚 fork、还没 exec 成 BailongPetDev 的本次子进程。
+            $2 == child { print $2; next }
+            ($4 == "BailongPet" || $4 == "BailongPetDev") &&
+                $0 !~ /[[:space:]]--(follow|codex-permission-request)([[:space:]]|$)/ { print $2 }
+        '
+}
+bailong_signal_pets() {
+    local sig="$1" pid
+    shift
+    for pid in "$@"; do
+        if ! kill -"$sig" "$pid" 2>/dev/null && kill -0 "$pid" 2>/dev/null; then
+            bailong_error "无法向桌宠 PID $pid 发送 SIG$sig"
+            return 1
+        fi
+    done
+}
+bailong_stop_running_pet() {
+    local pids
+    pids="$(bailong_running_pet_pids "$@")" || return 1
+    [[ -n "$pids" ]] || return 0
+    bailong_note "请求桌宠退出 · PID ${pids//$'\n'/, }"
+    bailong_signal_pets TERM "${(@f)pids}" || return 1
+    local -F SECONDS=0
+    local -i elapsed remaining last=0 forced=0
+    while [[ -n "$pids" ]]; do
+        elapsed=$SECONDS
+        remaining=$((5 - elapsed))
+        if (( !forced && remaining <= 0 )); then
+            bailong_note "退出超时，强制结束 PID ${pids//$'\n'/, }"
+            bailong_signal_pets KILL "${(@f)pids}" || return 1
+            forced=1
+        elif (( forced && elapsed >= 6 )); then
+            bailong_error "桌宠进程仍未结束 · PID ${pids//$'\n'/, }"
+            return 1
+        elif (( !forced && remaining != last )); then
+            bailong_note "强制结束倒计时：$remaining 秒"
+            last=$remaining
+        fi
+        sleep 0.1
+        pids="$(bailong_running_pet_pids "${(@f)pids}")" || return 1
+    done
+}
 bailong_stop_dev() {
     [[ -n "$bailong_dev_pid" ]] || return 0
     trap '' INT TERM HUP
-    local pid="$bailong_dev_pid" remaining tick
-    if kill -0 "$pid" 2>/dev/null; then
-        print -ru "$bailong_ui_fd" -- "请求退出 · PID $pid"
-        if ! kill -TERM "$pid"; then
-            if kill -0 "$pid" 2>/dev/null; then return 1; fi
-        fi
-        for remaining in 5 4 3 2 1; do
-            kill -0 "$pid" 2>/dev/null || break
-            print -ru "$bailong_ui_fd" -- "强制结束倒计时：$remaining 秒 · PID $pid"
-            for tick in {1..10}; do
-                kill -0 "$pid" 2>/dev/null || break 2
-                sleep 0.1
-            done
-        done
-        if kill -0 "$pid" 2>/dev/null; then
-            print -ru "$bailong_ui_fd" -- "退出超时，强制结束 PID $pid"
-            if ! kill -KILL "$pid"; then
-                if kill -0 "$pid" 2>/dev/null; then return 1; fi
-            fi
-        fi
-    fi
+    local pid="$bailong_dev_pid"
+    bailong_stop_running_pet "$pid" || return 1
     # 信号结束的非零状态属预期；wait 回收本次子进程后才宣告退出。
     if wait "$pid"; then :; else :; fi
     bailong_dev_pid=""

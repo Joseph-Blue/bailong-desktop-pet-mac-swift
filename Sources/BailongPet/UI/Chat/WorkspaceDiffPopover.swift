@@ -114,7 +114,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
                     if let selected, !rows.contains(where:{ $0.key == selected }) {
                         Text(Self.fileTitle(selected.path)).tag(Optional(selected)).disabled(true)
                     }
-                }.labelsHidden().pickerStyle(.menu).help(fileHelp).frame(minWidth:55,maxWidth:.infinity,alignment:.leading)
+                }.labelsHidden().pickerStyle(.menu).menuStyle(.borderlessButton).help(fileHelp).frame(minWidth:55,maxWidth:.infinity,alignment:.leading)
                 HStack(spacing: 2) {
                     action("previous","chevron.up",enabled: !hunks.isEmpty) { [weak self] in self?.goToChange(previous:true) }
                     action("next","chevron.down",enabled: !hunks.isEmpty) { [weak self] in self?.goToChange(previous:false) }
@@ -125,7 +125,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
                     Picker(L10n.text(.workspace,"workspaceDiff.operations"), selection: Binding(get:{ [weak self] in self?.operationIndex ?? 0 },set:{ [weak self] i in
                         self?.operationIndex = i; self?.loadSelection(preservingPosition:false)
                     })) { ForEach(0..<operationCount,id:\.self) { i in Text(L10n.format(.workspace,"workspaceDiff.operation",String(i+1))).tag(i) } }
-                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                    .labelsHidden().pickerStyle(.menu).menuStyle(.borderlessButton).fixedSize()
                 }
                 AccentSegments(L10n.text(.workspace,"workspaceDiff.layout"),
                                options:[(false,L10n.text(.workspace,"workspaceDiff.inline")), (true,L10n.text(.workspace,"workspaceDiff.sideBySide"))],
@@ -140,7 +140,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
                     if splitComparison { FlexibleNativeControl(view: right) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
-        }.modifier(PetAccentTint()))
+        }.modifier(PetTheme()))
     }
 
     private func present(_ target:WorkspaceDiffTarget) {

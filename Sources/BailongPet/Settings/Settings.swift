@@ -6,13 +6,6 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     let window = SettingsWindow(contentRect:NSRect(x:0,y:0,width:1040,height:900),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let preferences: PetPreferences
     let catalog: Catalog?
-    private lazy var templateEditor: SettingsTemplateEditor = {
-        let editor = SettingsTemplateEditor()
-        editor.isFieldEditor = true
-        editor.isRichText = false
-        editor.allowsUndo = true
-        return editor
-    }()
     private lazy var appearancePage = MaterialPreview(preferences:preferences,window:window,
         onPreviewDetails:{ [weak self] in self?.onPreviewDetails() })
     private let aboutPage = AboutPageController()
@@ -89,7 +82,8 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
     func select(_ section:SettingsSection,detail:SettingsDetail? = nil) {
         let changed = renderedSection != section || detailPage != detail
-        if changed,!window.makeFirstResponder(nil) {return}
+        if changed, let editor = window.firstResponder as? NSTextView, editor.isEditable,
+           !window.makeFirstResponder(nil) { return }
         clearSearch()
         if navigation.section != section { navigation.section = section }
         detailPage = detail
@@ -103,11 +97,6 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         renderedSection = nil
         NSApp.removeWindowsItem(window)
         onClose()
-    }
-    func windowWillReturnFieldEditor(_ sender:NSWindow,to client:Any?) -> Any? {
-        guard let field = client as? SettingsTemplateField else {return nil}
-        templateEditor.allowsTokens = field.allowsTokens
-        return templateEditor
     }
     func controlTextDidChange(_ notification:Notification) {
         guard notification.object as? NSTextField === searchField else {return}

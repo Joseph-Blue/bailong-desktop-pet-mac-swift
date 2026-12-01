@@ -177,6 +177,7 @@ private struct ConversationPickerView: View {
     @ObservedObject var state: ConversationPickerState
     let select: (String) -> Void
 
+    @Environment(\.petAccentColor) private var accent
     var body: some View {
         let query = state.query.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = query.isEmpty ? rows : rows.filter {
@@ -190,11 +191,12 @@ private struct ConversationPickerView: View {
             } else {
                 List(selection: Binding<String?>(get: { nil }, set: { if let key = $0 { select(key) } })) {
                     ForEach(filtered) { row in
-                        ConversationRowLabel(row: row, query: query).tag(row.id)
+                        ConversationRowLabel(row: row, query: query)
+                            .labelStyle(PetSidebarLabelStyle(iconColor: accent)).tag(row.id)
                     }
-                }.listStyle(.plain).scrollContentBackground(.hidden)
+                }.listStyle(.plain).petAccentTint().scrollContentBackground(.hidden)
             }
-        }.modifier(PetAccentTint())
+        }
     }
 }
 
@@ -218,7 +220,7 @@ private final class ConversationPickerContent: NSViewController, NSSearchFieldDe
         search.sendsSearchStringImmediately = true
         search.delegate = self
         let host = NSHostingView(rootView: ConversationPickerView(rows: rows, search: search, state: state,
-                                                                   select: { [weak self] in self?.onSelect($0) }))
+                                                                   select: { [weak self] in self?.onSelect($0) }).modifier(PetTheme()))
         host.frame = NSRect(x: 0, y: 0, width: 400, height: 320)
         view = host
     }

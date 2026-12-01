@@ -15,6 +15,10 @@ struct TemplateEntryView: View {
     var adjacent: ((Int) -> Bool)?
     @ViewState private var clearID: UUID?
     @ViewState private var editingValue: String?
+    @ViewState private var editing = false
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.petAccentColor) private var accent
+    @Environment(\.petAccentForeground) private var accentInk
 
     private var displayed: String {
         if let editingValue { return editingValue }
@@ -44,7 +48,7 @@ struct TemplateEntryView: View {
                     }
                     Text(title)
                     if let identity {
-                        let color = Color(nsColor: identity.color)
+                        let color = identity.setting == "ownerName" ? accentInk : Color(nsColor: identity.color)
                         Text(identity.token).font(.caption).foregroundStyle(color)
                             .padding(.horizontal,4).padding(.vertical,2)
                             .background(color.opacity(0.13),in:RoundedRectangle(cornerRadius:4))
@@ -56,9 +60,15 @@ struct TemplateEntryView: View {
     private var controls: some View {
         let length = allowsTokens ? TemplateSyntax.count(displayed) : displayed.count
         return HStack(spacing: 6) {
-            TemplateField(title: title, value: $value, editingValue: $editingValue, placeholder: placeholder, fallback: fallback,
+            TemplateField(title: title, value: $value, editingValue: $editingValue, editing: $editing, placeholder: placeholder, fallback: fallback,
                           limit: limit, allowsTokens: allowsTokens, clearID: clearID, focusID: focusID, adjacent: adjacent)
                 .frame(maxWidth: .infinity).frame(height: limit >= 120 ? 52 : 24)
+                .overlay {
+                    if editing && activeState != .inactive {
+                        RoundedRectangle(cornerRadius: 6).strokeBorder(accent, lineWidth: 2)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
             Button { clearID = UUID() } label: { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.borderless).foregroundStyle(.secondary).disabled(displayed.isEmpty)
                 .accessibilityLabel(settingsText("settingsForm.clear") + title)
@@ -69,9 +79,11 @@ struct TemplateEntryView: View {
 }
 
 private struct TemplateField: NSViewRepresentable {
+    @Environment(\.petAccentColor) private var accent
     let title: String
     @Binding var value: String
     @Binding var editingValue: String?
+    @Binding var editing: Bool
     let placeholder: String
     let fallback: String?
     let limit: Int
@@ -86,6 +98,9 @@ private struct TemplateField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> SettingsTemplateField {
         let field = SettingsTemplateField()
+        field.focusRingType = .none
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
         field.delegate = context.coordinator
         field.usesSingleLineMode = limit < 120
         field.maximumNumberOfLines = limit < 120 ? 1 : 0
@@ -98,6 +113,10 @@ private struct TemplateField: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         field.allowsTokens = allowsTokens
+        if coordinator.accent != accent {
+            coordinator.accent = accent
+            field.refreshHighlight()
+        }
         field.placeholderString = placeholder
         field.setAccessibilityLabel(title)
         if field.currentEditor() == nil {
@@ -119,11 +138,13 @@ private struct TemplateField: NSViewRepresentable {
         }
     }
     final class Coordinator: NSObject, NSTextFieldDelegate {
+        var accent: Color?
         var parent: TemplateField
         var clearID: UUID?, focusID: UUID?
         init(_ parent: TemplateField) { self.parent = parent }
         func controlTextDidBeginEditing(_ note: Notification) {
             guard let field = note.object as? SettingsTemplateField else { return }
+            parent.editing = true
             parent.editingValue = field.stringValue
             field.refreshHighlight()
         }
@@ -147,6 +168,7 @@ private struct TemplateField: NSViewRepresentable {
                 field.stringValue = fallback
                 if parent.value != fallback { parent.value = fallback }
             }
+            parent.editing = false
             parent.editingValue = nil
             DispatchQueue.main.async { [weak field] in field?.refreshHighlight() }
         }

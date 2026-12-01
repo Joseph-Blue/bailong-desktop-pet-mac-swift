@@ -284,6 +284,33 @@ class AccentTextView:NSTextView {
 }
 
 class AppTextView: AccentTextView {
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        if type == .string, let storage = textStorage {
+            let ranges = selectedRanges.map(\.rangeValue)
+            var containsFormula = false
+            for range in ranges {
+                storage.enumerateAttribute(MarkdownFormula.sourceKey, in: range) { value, _, stop in
+                    if value != nil { containsFormula = true; stop.pointee = true }
+                }
+                if containsFormula { break }
+            }
+            if containsFormula {
+                let parts = ranges.map { range in
+                    let plain = NSMutableString(string: (storage.string as NSString).substring(with: range))
+                    storage.enumerateAttribute(MarkdownFormula.sourceKey, in: range, options: .reverse) { value, span, _ in
+                        if let source = value as? String {
+                            let local = NSRange(location: span.location - range.location, length: span.length)
+                            plain.replaceCharacters(in: local, with: String(repeating: source, count: span.length))
+                        }
+                    }
+                    return plain as String
+                }
+                return pboard.setString(parts.joined(separator: "\n"), forType: .string)
+            }
+        }
+        return super.writeSelection(to: pboard, type: type)
+    }
+
     override func menu(for event:NSEvent) -> NSMenu? {compactContextMenu(for:event)}
 }
 

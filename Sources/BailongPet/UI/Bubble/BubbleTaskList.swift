@@ -87,7 +87,7 @@ final class BubbleTaskList: NSView {
             section(L10n.text(.tasks,"overview.rebuild.text"), Array(rows.prefix(active.count)), empty: incoming.status ?? L10n.text(.tasks,"overview.empty"))
             section(L10n.text(.tasks,"overview.rebuild.text.2"), Array(rows.dropFirst(active.count)), empty: incoming.status ?? L10n.text(.tasks,"overview.empty.2"))
         }.frame(width: bounds.width, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-        host.rootView = AnyView(content.modifier(PetAccentTint()))
+        host.rootView = AnyView(content)
         let height = max(1,ceil(host.fittingSize.height))
         host.frame = NSRect(x: 0, y: 0, width: bounds.width, height: height)
         if frame.height != height { frame.size.height = height; onResize?(height) }
@@ -211,7 +211,7 @@ private final class BubbleTaskRow {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(marker.accessibilityLabel() ?? name.stringValue)
             if let metadata, metadataHeight > 0 {
-                FlexibleNativeControl(view: metadata).id(ObjectIdentifier(metadata)).frame(height: renderedMetadataHeight).padding(.leading, inset)
+                FlexibleNativeControl(view: metadata).id(ObjectIdentifier(metadata)).frame(width: max(1,width-inset), height: renderedMetadataHeight).padding(.leading, inset)
             }
         }.background(FlexibleNativeControl(view: marker).allowsHitTesting(false))
     }

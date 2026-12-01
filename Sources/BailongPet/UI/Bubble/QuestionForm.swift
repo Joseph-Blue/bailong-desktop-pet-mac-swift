@@ -44,7 +44,7 @@ private struct QuestionPage: View {
                     }
                     if question.allowsOther {Text(L10n.text(.tasks, "questionForm.title")).tag(Optional(question.options.count))}
                 }
-                .labelsHidden().pickerStyle(.radioGroup).disabled(!choices.enabled)
+                .labelsHidden().pickerStyle(.radioGroup).petAccentTint().disabled(!choices.enabled)
             }
             if question.options.isEmpty || question.allowsOther {
                 QuestionInput(box: editor).id(question.id).frame(height: 80 * scale)
@@ -55,7 +55,7 @@ private struct QuestionPage: View {
         .padding(.top, 5 * scale)
         .frame(width: width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(PetAccentTint())
+        .modifier(PetTheme())
     }
 }
 

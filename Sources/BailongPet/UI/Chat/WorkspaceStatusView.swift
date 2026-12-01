@@ -12,14 +12,19 @@ private final class WorkspaceBarItem {
     var font = NSFont.monospacedSystemFont(ofSize:11,weight:.semibold)
     var ink = NSColor.secondaryLabelColor
     var text = NSAttributedString()
+    var counters = NSAttributedString()
     var accessibility = ""
     var horizontalPadding: CGFloat = 6
     var title: String {
         get { text.string }
-        set { text = NSAttributedString(string:newValue,attributes:[.font:font]) }
+        set { text = NSAttributedString(string:newValue,attributes:[.font:font]); counters = NSAttributedString() }
     }
     var width: CGFloat {
-        ceil(text.size().width) + (image == nil ? 0 : font.pointSize + 4) + horizontalPadding * 2
+        ceil(text.size().width) + fixedWidth
+    }
+    var fixedWidth: CGFloat {
+        (image == nil ? 0 : font.pointSize + 4) + horizontalPadding * 2
+            + (counters.length == 0 ? 0 : 4 + ceil(counters.size().width))
     }
     func button(_ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -28,10 +33,29 @@ private final class WorkspaceBarItem {
                     Image(nsImage:image).renderingMode(.template).resizable().scaledToFit()
                         .frame(width:font.pointSize,height:font.pointSize).alignSymbol(to:font)
                 }
-                Text(AttributedString(text)).font(Font(font)).lineLimit(1).truncationMode(.head)
+                Text(AttributedString(text)).font(Font(font)).lineLimit(1).truncationMode(.middle)
+                if counters.length > 0 {
+                    Text(AttributedString(counters)).font(Font(font)).fixedSize()
+                }
             }.foregroundStyle(Color(nsColor:ink)).padding(.horizontal,horizontalPadding)
         }.buttonStyle(WorkspaceBarButtonStyle(item:self)).accessibilityLabel(label).accessibilityValue(accessibility)
             .background(FlexibleNativeControl(view:anchor).allowsHitTesting(false))
+    }
+}
+
+private struct WorkspaceDirectoryButton: View {
+    let item: WorkspaceBarItem
+    let path: String
+    let monochrome: Bool
+    let action: () -> Void
+    @Environment(\.petAccentForeground) private var accentInk
+
+    var body: some View {
+        let ink: Color = path.isEmpty ? .secondary : monochrome ? .primary : accentInk
+        Button(action: action) {
+            Text(item.title).font(Font(item.font)).lineLimit(1).truncationMode(.middle)
+        }.buttonStyle(.link).tint(ink).accentColor(ink).foregroundStyle(ink).disabled(path.isEmpty).accessibilityValue(path)
+            .background(FlexibleNativeControl(view: item.anchor).allowsHitTesting(false))
     }
 }
 
@@ -70,7 +94,8 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     private var overviewWidth:CGFloat?
     private var wrapsChanges: Bool {
         guard let width = overviewWidth, !git.isHidden, !changes.isHidden else { return false }
-        return git.width + spacing + changes.width > width
+        let minimumGitWidth = min(git.width, git.fixedWidth + git.font.pointSize * 4)
+        return minimumGitWidth + spacing + changes.width > width
     }
     private var configured = false
     private var compact = false
@@ -83,16 +108,18 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     }
     override var fittingSize: NSSize { intrinsicContentSize }
     private func invalidateBarLayout() {
-        let directoryButton = Button { [weak self] in
+        let directoryButton = WorkspaceDirectoryButton(item: directory, path: path, monochrome: monochromeDirectory) { [weak self] in
             guard let self,!path.isEmpty else { return }
             onOpen(URL(fileURLWithPath:path,isDirectory:true))
-        } label: {
-            Text(directory.title).font(Font(directory.font)).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(Color(nsColor:path.isEmpty ? .secondaryLabelColor : monochromeDirectory ? .labelColor : AppAccent.foregroundColor))
-        }.buttonStyle(.link).disabled(path.isEmpty).accessibilityValue(path)
-            .background(FlexibleNativeControl(view:directory.anchor).allowsHitTesting(false))
+        }
+        let availableGitWidth = overviewWidth.map { width in
+            let reserved = changes.isHidden || wrapsChanges ? 0 : spacing + changes.width
+            return min(git.width, max(0, width - reserved))
+        }
         let gitButton = git.button(L10n.text(.workspace,"status.text")) { [weak self] in self?.openDetails() }
+            .frame(maxWidth:availableGitWidth,alignment:.leading)
         let changeButton = changes.button(L10n.text(.workspace,"status.text.2")) { [weak self] in self?.openChanges() }
+            .fixedSize(horizontal:true,vertical:false)
         let content = Group {
             if wrapsChanges {
                 VStack(alignment:.leading,spacing:0) {
@@ -107,7 +134,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
                 }.frame(height:barHeight)
             }
         }.frame(maxWidth:.infinity,alignment:.leading)
-        host.rootView = AnyView(content.modifier(PetAccentTint()))
+        host.rootView = AnyView(content.modifier(PetTheme()))
         invalidateIntrinsicContentSize()
     }
     private var active = false, windowObserver:NSObjectProtocol?
@@ -320,15 +347,14 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
             guard let self,!self.popover.isShown else {return false}
             return self.git.width > self.git.anchor.bounds.width + 1
         }
-        let text = statusHeading(font:font,color:.secondaryLabelColor)
-        text.append(NSAttributedString(string:"  "))
-        text.append(GitStatusText.compact(snapshot,font:font,style:style))
+        git.text = statusHeading(font:font,color:.secondaryLabelColor)
+        let text = NSMutableAttributedString(attributedString:GitStatusText.compact(snapshot,font:font,style:style))
         if let badge = GitStatusText.spaceBadge(spaceStatus,font:font) {
             text.append(NSAttributedString(string:" "))
             text.append(badge)
         }
         text.addAttribute(.font,value:font,range:NSRange(location:0,length:text.length))
-        if git.text != text {git.text = text}
+        git.counters = text
         git.ink = .secondaryLabelColor
         let tracking = GitStatusText.tracking(snapshot,font:font,terms:terms).string
         let repository = snapshot.repositoryKind == .generic ? nil : snapshot.repositoryKind.title(using:terms)
@@ -364,7 +390,6 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         } else {content = makeDetails()}
         if let previous, let updated = content as? GitWorkspaceDetails {
             previous.update(from: updated)
-            popover.contentSize = previous.preferredContentSize
             return
         }
         _ = content.view
@@ -380,6 +405,10 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         let content = GitWorkspaceDetails(directory:path,repositories:repositories,repository:repository,stashes:stashes,stashLoading:stashRequest != nil && stashes.isEmpty,
             failure:failure ?? monitor?.observationFailure ?? stashFailure,loading:loading,style:preferences.gitStatusStyle,
             terms:preferences.gitTerminology,spaceStatuses:spaceStatuses)
+        content.onResize = { [weak self, weak content] size in
+            guard let self, let content, popover.contentViewController === content, popover.contentSize != size else { return }
+            popover.contentSize = size
+        }
         content.onSelectRepository = { [weak self] root in
             guard let self,self.repository?.root != root else {return}
             self.selectedRoot = root
@@ -427,7 +456,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     }
 }
 
-private final class GitWorkspaceDetails:NSViewController {
+private final class GitWorkspaceDetails: NSHostingController<AnyView> {
     private static let contentWidth: CGFloat = 420
     private static let stashLeading: CGFloat = 28
     private static let stashTrailing: CGFloat = 6
@@ -446,7 +475,10 @@ private final class GitWorkspaceDetails:NSViewController {
     private var terms:GitTerminology
     private var spaceStatuses:[HuggingFaceSpace:HuggingFaceSpace.Result]
     private var loading:Bool
-    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    var onResize: (CGSize) -> Void = { _ in }
+    override var preferredContentSize: NSSize {
+        didSet { if preferredContentSize != oldValue { onResize(preferredContentSize) } }
+    }
     func setLoading(_ loading: Bool) {
         guard self.loading != loading else { return }
         self.loading = loading
@@ -469,7 +501,7 @@ private final class GitWorkspaceDetails:NSViewController {
          style:GitStatusStyle,terms:GitTerminology,spaceStatuses:[HuggingFaceSpace:HuggingFaceSpace.Result]) {
         self.directory = directory; self.repositories = repositories; self.repository = repository; self.failure = failure; self.loading = loading
         self.style = style; self.terms = terms; self.spaceStatuses = spaceStatuses
-        super.init(nibName:nil,bundle:nil)
+        super.init(rootView:AnyView(EmptyView()))
         if let snapshot {
             if let operation = snapshot.operation {rows.append(.operation(operation.detailTitle(using:terms)))}
             for group in GitWorkspaceStatus.Group.allCases {
@@ -486,46 +518,23 @@ private final class GitWorkspaceDetails:NSViewController {
         }
         if stashLoading {rows.append(.stashLoading)}
     }
-    required init?(coder:NSCoder) {fatalError()}
-    override func loadView() {
-        view = host
+    @MainActor required dynamic init?(coder:NSCoder) {fatalError()}
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        sizingOptions = [.preferredContentSize]
         render()
     }
     private func render() {
         let page = WorkspaceSummaryView(repositories: repositories, selection: repository?.root, snapshot: snapshot,
             failure: failure, loading: loading, style: style, terms: terms, spaceStatuses: spaceStatuses,
-            fileList: rows.isEmpty ? nil : WorkspaceFileList(items:rows.indices.map(item),height:tableHeight,
+            fileList: rows.isEmpty ? nil : WorkspaceFileList(items:rows.indices.map(item),width:Self.contentWidth,maximumHeight:300,
                 title:L10n.text(.workspace,"status.metadata.text.8"),onDiff:onDiff),
             select: { [weak self] in self?.onSelectRepository($0) }, retry: { [weak self] in self?.onRetry() })
-        host.rootView = AnyView(page.frame(width: Self.contentWidth).padding(16).fixedSize().modifier(PetAccentTint()))
-        preferredContentSize = host.fittingSize
-        host.setFrameSize(preferredContentSize)
+        rootView = AnyView(page.frame(width: Self.contentWidth).padding(16)
+            .frame(maxHeight:.infinity, alignment:.topLeading).modifier(PetTheme()))
+        // Measure the ideal height at the displayed width. AppKit owns the actual popover frame.
+        preferredContentSize = view.fittingSize
     }
-    private var tableHeight: CGFloat {
-        var height: CGFloat = 0
-        for row in rows.indices {
-            height += rowHeight(row)
-            if height >= 300 {return 300}
-        }
-        return height
-    }
-
-    private func rowHeight(_ row:Int) -> CGFloat {
-        switch rows[row] {
-        case .operation,.heading,.stashHeading:return row == 0 ? 22 : 30
-        case .stashLoading:return 20
-        case .file:return 26
-        case .stashSubject(_,let subject):return stashRowHeight(stashNote(subject), minimum: 20)
-        case .stashFile(let path,_):return stashRowHeight(stashPath(path), minimum: 26)
-        }
-    }
-
-    private func stashRowHeight(_ text: NSAttributedString, minimum: CGFloat) -> CGFloat {
-        let bounds = text.boundingRect(with: NSSize(width: stashTextWidth - 4, height: .greatestFiniteMagnitude),
-                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
-        return max(minimum, ceil(bounds.height) + 8)
-    }
-
     private func stashNote(_ value: String) -> NSAttributedString {
         stashText(value, font: Self.stashNoteFont, color: .secondaryLabelColor)
     }
@@ -537,7 +546,7 @@ private final class GitWorkspaceDetails:NSViewController {
         if !parent.isEmpty {
             let directory = stashNote(parent)
             let gap = stashNote("    ")
-            let fitsOnOneLine = value.size().width + gap.size().width + directory.size().width <= stashTextWidth - 4
+            let fitsOnOneLine = value.size().width + gap.size().width + directory.size().width <= stashTextWidth
             value.append(fitsOnOneLine ? gap : stashNote("\n"))
             value.append(directory)
         }
@@ -553,7 +562,7 @@ private final class GitWorkspaceDetails:NSViewController {
     private func item(_ index: Int) -> WorkspaceFileItem {
         func text(_ value: NSAttributedString, _ label: String, leading: CGFloat = 4) -> AnyView {
             AnyView(Text(AttributedString(value)).frame(maxWidth:.infinity,alignment:.leading)
-                .padding(.leading,leading).frame(height:rowHeight(index)).accessibilityLabel(label))
+                .padding(.leading,leading).padding(.trailing,Self.stashTrailing).accessibilityLabel(label))
         }
         func url(_ path: String) -> URL? { snapshot.map { URL(fileURLWithPath:$0.root,isDirectory:true).appendingPathComponent(path) } }
         let font = NSFont.systemFont(ofSize:11,weight:.semibold)
@@ -572,9 +581,9 @@ private final class GitWorkspaceDetails:NSViewController {
             return .init(id:.loading,content:text(stashNote(title),title,leading:Self.stashLeading))
         case .stashFile(let path,let commit):
             let row = HStack(alignment:.firstTextBaseline,spacing:8) {
-                Image(systemName:"doc").frame(width:16)
+                Image(systemName:"doc").font(Font(Self.stashNameFont)).frame(width:16)
                 Text(AttributedString(stashPath(path))).frame(maxWidth:.infinity,alignment:.leading)
-            }.padding(.leading,4).frame(height:rowHeight(index)).help(path)
+            }.padding(.leading,4).padding(.trailing,Self.stashTrailing).help(path)
             return .init(id:.file(path,nil,commit),content:AnyView(row),url:url(path))
         case .file(let entry):
             let (symbol,color) = WorkspaceFileRow.symbol(for:entry)
@@ -582,7 +591,7 @@ private final class GitWorkspaceDetails:NSViewController {
             let row = WorkspaceFileRow(title:path.lastPathComponent,symbol:symbol,color:color,
                 detail:entry.originalPath.map { $0+" → "+entry.path } ?? entry.path,
                 directory:path.deletingLastPathComponent,change:entry.change.title(using:terms))
-            return .init(id:.file(entry.path,entry.group,nil),content:AnyView(row.frame(height:26)),
+            return .init(id:.file(entry.path,entry.group,nil),content:AnyView(row),
                 url:url(entry.path),group:entry.group,diff:snapshot.map { .git(directory:directory,snapshot:$0,entry:entry) })
         }
     }

@@ -40,6 +40,7 @@ final class Bubble {
     private let text = MessageTextView()
     private let scroll = BubbleBodyScrollView()
     private let workspace = WorkspaceStatusView()
+    private var renderedWorkspaceHeight: CGFloat = 0
     private var workspaceContextAvailable = false
     private var workspaceAttached = false, workspaceSuppressed = false, preparingDisplay = false
     var workspaceProvider:(String) -> (conversation:Conversation,executing:Bool)? = {_ in nil}
@@ -86,6 +87,7 @@ final class Bubble {
     private var timedTaskKey: String?
     private var layoutBodyHeight = 0.0
     private var headingHeight:CGFloat = 0
+    private lazy var headingMeasure = NSHostingController(rootView: Text(""))
     private var elapsedLayoutWidth = 0.0
     private var scale = 1.0
     var preferences = PetPreferences.shared
@@ -370,12 +372,14 @@ final class Bubble {
         }
     }
     private func updateWorkspacePresentation(relayout:Bool = true) {
-        let wasAttached = workspaceAttached
         workspaceAttached = workspaceContextAvailable && workspace.hasStatus
         workspace.isHidden = !workspaceAttached
-        if relayout && !preparingDisplay && visible && wasAttached != workspaceAttached {
+        if relayout && !preparingDisplay && visible && renderedWorkspaceHeight != workspaceContentHeight {
             layout(bodyHeight:layoutBodyHeight); onCardLayout()
         }
+    }
+    private var workspaceContentHeight: CGFloat {
+        workspaceAttached ? max(WorkspaceStatusView.compactButtonHeight*scale,workspace.fittingSize.height) : 0
     }
     private var actionButtons:[BubbleAction] {[details,codexButton,replyButton,retryButton,previousCard,nextCard,previousQuestion,skipQuestion,approvalReject,approvalAllow]}
     private func configureButtons() {
@@ -446,7 +450,10 @@ final class Bubble {
                 ActivitySymbolImage(model:headingIcon).frame(width: headingIcon.layoutSize.width, height: firstHeadingLineHeight)
                     .padding(.trailing, 6 * scale)
             }
-            ProgressLabelText(label:title, lineLimit:truncatesHeading ? 1 : nil).frame(maxWidth: .infinity).frame(height: headingHeight)
+            ProgressLabelText(label:title, lineLimit:truncatesHeading ? 1 : nil)
+                .fixedSize(horizontal:false, vertical:true)
+                .frame(maxWidth:.infinity, alignment:.leading)
+                .frame(height:headingHeight, alignment:.leading)
             if taskStartedAt != nil {
                 HStack(spacing: 3 * scale) {
                     ProgressWatch(label:elapsedLabel).frame(width: 13 * scale, height: 13 * scale)
@@ -487,7 +494,8 @@ final class Bubble {
             HStack(spacing: 8 * scale) {
                 if !previousCard.isHidden {
                     slot(previousCard).frame(width: buttonHeight)
-                    Text(cardCount).font(Font(countFont)).foregroundStyle(.secondary).fixedSize()
+                    Text(cardCount).font(Font(countFont)).foregroundStyle(.secondary).lineLimit(1)
+                        .frame(maxWidth: .infinity)
                     slot(nextCard).frame(width: buttonHeight)
                 }
             }.frame(maxWidth: .infinity)
@@ -507,9 +515,14 @@ final class Bubble {
         if !questionModels.isEmpty {window.minSize = NSSize(width:min(minimumLayoutWidth,placementArea?.width ?? minimumLayoutWidth),height:220*scale)}
         elapsedLayoutWidth = taskStartedAt == nil ? 0 : elapsedGroupWidth
         let headingWidth = max(1,w-headingReservedWidth-headingPrefixWidth(spinnerWidth:spinnerWidth))
-        let font = title.font
-        let firstLineHeight = (font.ascender-font.descender+font.leading).rounded(.up)+4
-        headingHeight = max(firstLineHeight,truncatesHeading ? firstLineHeight : ceil((plainHeading as NSString).boundingRect(with:NSSize(width:headingWidth,height:10000),options:[.usesLineFragmentOrigin,.usesFontLeading],attributes:[.font:font]).height))
+        if truncatesHeading {
+            headingHeight = firstHeadingLineHeight
+        } else {
+            // Include the displayed braille prefix and measure with the same SwiftUI text metrics.
+            headingMeasure.rootView = title.text
+            let measured = headingMeasure.sizeThatFits(in: CGSize(width:headingWidth, height:10000))
+            headingHeight = max(firstHeadingLineHeight, ceil(measured.height))
+        }
         let buttonHeight = self.buttonHeight, gap = 8*scale
         let codexInNavigation = pendingAttention && !codexButton.isHidden
         let hasActionRow = !details.isHidden || !retryButton.isHidden || (!codexButton.isHidden && !codexInNavigation)
@@ -517,7 +530,9 @@ final class Bubble {
         let navigationGap = taskList == nil ? gap : 4*scale
         let navigationHeight = previousCard.isHidden && replyButton.isHidden ? 0 : buttonHeight+navigationGap
         let approvalHeight:CGFloat = approvalReject.isHidden ? 0 : buttonHeight+gap
-        let workspaceContentHeight = workspaceAttached ? max(WorkspaceStatusView.compactButtonHeight*scale,workspace.fittingSize.height) : 0
+        if workspaceAttached { workspace.fitOverview(to: targetBodyLayout.contentWidth) }
+        let workspaceContentHeight = self.workspaceContentHeight
+        renderedWorkspaceHeight = workspaceContentHeight
         let workspaceHeight = workspaceAttached ? workspaceContentHeight+(bodyHeight > 0 ? 1 : 4)*scale : 0
         let rawControlsFooter = actionsHeight+navigationHeight+approvalHeight
         let controlsFooter = rawControlsFooter-(workspaceAttached && rawControlsFooter > 0 ? gap-4*scale : 0)
@@ -556,7 +571,7 @@ final class Bubble {
                 .padding(.trailing, compact ? max(0, w - viewport.maxX) : 0)
                 .padding(.top, bodyGap)
             if workspaceAttached {
-                slot(workspace).frame(height: workspaceContentHeight)
+                slot(workspace).frame(width: targetBodyLayout.contentWidth, height: workspaceContentHeight)
                     .padding(.horizontal, targetBodyLayout.inset)
                     .padding(.top, workspaceHeight - workspaceContentHeight)
             }
@@ -576,7 +591,7 @@ final class Bubble {
                         .padding(.top, workspaceAttached && approvalHeight == 0 && !hasActionRow ? 4 * scale : navigationGap)
                 }
             }.padding(.horizontal, margin)
-        }.padding(.top, margin).padding(.bottom, bottomMargin).modifier(PetAccentTint()))
+        }.padding(.top, margin).padding(.bottom, bottomMargin).modifier(PetTheme()))
         if !taskProgress.isHidden { taskProgress.start() }
         motion.resize(to:NSSize(width:w,height:h))
         window.refreshContentCursor()

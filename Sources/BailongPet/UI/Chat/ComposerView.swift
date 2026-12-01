@@ -120,7 +120,7 @@ struct ComposerView: View {
                     if failure.openDesktop { Button(text("composer.open"),action:CodexConnection.openDesktop) }
                     HStack {
                         Button(text("composer.showFailure.button"),action:failure.showDetails)
-                        Button(text("composer.restoreButton"),action:restore).buttonStyle(.borderedProminent)
+                        Button(text("composer.restoreButton"),action:restore).buttonStyle(.borderedProminent).petAccentTint()
                     }
                 }
             } else { NativeControl(view:editor).frame(height:display.inputHeight) }
@@ -164,8 +164,9 @@ struct ComposerView: View {
                                    send:{send(nextTurnAfter)}).fixedSize()
                 }
             }
-        }.font(.system(size:display.fontSize)).padding(16)
-        .frame(width:display.width,alignment:.leading).fixedSize(horizontal:false,vertical:true).modifier(PetAccentTint())
+        }.buttonStyle(PetRegularButtonStyle())
+        .font(.system(size:display.fontSize)).padding(16)
+        .frame(width:display.width,alignment:.leading).fixedSize(horizontal:false,vertical:true).modifier(PetTheme())
     }
     private var closeButton: some View { PetCloseButton(action:close).frame(width:24,height:24) }
     @ViewBuilder private var modelRow: some View {

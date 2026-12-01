@@ -148,12 +148,12 @@ private struct RecoveryView: View {
                     ReportCopyButton(title:L10n.text(.diagnostics,"recovery.show.title"),value:{ report.text },didCopy:{ _ in })
                     Link(destination:UpdateChecker.repository.appendingPathComponent("issues/new")) {
                         Label(L10n.text(.diagnostics,"recovery.issue"),systemImage:"arrow.up.right.square")
-                    }.help(L10n.text(.diagnostics,"recovery.text.2"))
+                    }.petAccentTint().help(L10n.text(.diagnostics,"recovery.text.2"))
                     Spacer()
                     Button(L10n.text(.diagnostics,"recovery.quit"),role:.destructive,action:quit)
-                    Button(model.actionTitle,action:retry).buttonStyle(.borderedProminent).disabled(model.retrying)
+                    Button(model.actionTitle,action:retry).buttonStyle(.borderedProminent).petAccentTint().disabled(model.retrying)
                 }
             }
-        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).padding(20).modifier(PetAccentTint())
+        }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading).padding(20).modifier(PetTheme())
     }
 }

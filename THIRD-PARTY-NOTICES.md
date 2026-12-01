@@ -98,3 +98,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - `capsule.on.rectangle.liquid.glass.fill.pdf`
 
 [Apple SF Symbols 指南](https://developer.apple.com/design/human-interface-guidelines/sf-symbols)
+
+## MathJax
+
+Markdown 公式使用 MathJax 3.2.2 的 TeX 输入与 SVG 输出，Copyright © The MathJax Consortium，采用 Apache License 2.0。随附许可证见 [MathJax/LICENSE](Resources/MathJax/LICENSE)。[MathJax 源码](https://github.com/mathjax/MathJax-src/tree/3.2.2)

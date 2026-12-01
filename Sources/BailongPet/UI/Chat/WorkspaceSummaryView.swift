@@ -11,10 +11,19 @@ struct WorkspaceSummaryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
+            metadata.fixedSize(horizontal:false, vertical:true).layoutPriority(1)
+            if let fileList {
+                Divider()
+                fileList.id(selection)
+            }
+        }.font(.system(size: 11)).frame(maxWidth: .infinity,alignment: .leading)
+    }
+    private var metadata: some View {
+        VStack(alignment:.leading,spacing:7) {
             if repositories.count > 1 {
                 Picker(terms.text("gitWorkspace.selectRepository"), selection: Binding(get: { selection }, set: { if let root = $0 { select(root) } })) {
                     ForEach(repositories, id: \.root) { item in Text(item.summary(using: terms)).tag(Optional(item.root)) }
-                }.labelsHidden().controlSize(.small)
+                }.petFormPicker().controlSize(.small)
             }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 let kind = snapshot?.repositoryKind ?? .generic
@@ -31,6 +40,7 @@ struct WorkspaceSummaryView: View {
                     NSApp.sendAction(#selector(WorkspaceStatusSettingsAction.showWorkspaceStatusSettings(_:)), to: NSApp.delegate, from: nil)
                 } label: { Image(systemName: "questionmark.circle").font(Font(headingFont)) }
                     .buttonStyle(.plain).alignSymbol(to: headingFont).accessibilityLabel(L10n.text(.workspace,"status.settings"))
+                    .background(HoverHelpAnchor(message: L10n.text(.workspace,"status.settings")))
             }
             if let snapshot {
                 if let failure { Text(failure).foregroundStyle(Color(nsColor: StatusTextColor.orange)).textSelection(.enabled) }
@@ -41,12 +51,14 @@ struct WorkspaceSummaryView: View {
                         Button { FinderFileReveal.openDirectory(directory) } label: {
                             Text((snapshot.root as NSString).abbreviatingWithTildeInPath)
                                 .fixedSize(horizontal: false, vertical: true)
-                        }.buttonStyle(.link).help(snapshot.root)
+                        }.buttonStyle(.link).petAccentTint().help(snapshot.root)
                     }
                     GridRow { caption("status.metadata.text.2"); remote(snapshot).fixedSize(horizontal: false, vertical: true) }
-                    GridRow {
-                        caption("gitStatusText.repository.text")
-                        SelectableTextBlock(value: GitStatusText.tracking(snapshot,font:font,style:style,terms:terms))
+                    if snapshot.upstream != nil {
+                        GridRow {
+                            caption("gitStatusText.repository.text")
+                            SelectableTextBlock(value: GitStatusText.tracking(snapshot,font:font,style:style,terms:terms))
+                        }
                     }
                     if let push = snapshot.pushTarget {
                         GridRow {
@@ -66,12 +78,9 @@ struct WorkspaceSummaryView: View {
             } else {
                 Text(failure ?? (loading ? L10n.text(.workspace,"status.metadata.text.6") : terms.text("status.metadata.text.7"))).textSelection(.enabled)
             }
-            if let fileList {
-                Divider()
-                fileList.id(selection)
-            }
-        }.font(.system(size: 11)).frame(maxWidth: .infinity,alignment: .leading)
+        }
     }
+
     private func caption(_ key: String) -> some View {
         Text(terms.text(key)).fixedSize(horizontal: true, vertical: false)
     }
@@ -82,7 +91,7 @@ struct WorkspaceSummaryView: View {
     @ViewBuilder private func remote(_ snapshot: GitWorkspaceStatus) -> some View {
         if let url = snapshot.remoteWebURL {
             let name = [snapshot.remoteHost,snapshot.remoteRepository].compactMap { $0 }.joined(separator:"/")
-            Link([snapshot.remoteName,name.isEmpty ? nil : name].compactMap { $0 }.joined(separator:" · "), destination:url)
+            Link([snapshot.remoteName,name.isEmpty ? nil : name].compactMap { $0 }.joined(separator:" · "), destination:url).petAccentTint()
         } else if snapshot.remoteName == "." { Text(terms.text("status.metadata.text.3")) }
         else if let remote = snapshot.remoteName {
             Text(([remote]+[snapshot.remoteHost,snapshot.remoteRepository].compactMap { $0 }).joined(separator:" · ")).textSelection(.enabled)

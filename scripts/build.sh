@@ -56,6 +56,7 @@ install -m 755 ".build/$target_arch/codex-pet-core" "$staging/Contents/MacOS/cod
 install -m 644 codex-pet/install-hooks.py "$staging/Contents/Resources/install-hooks.py"
 "$bailong_resource_tool" copy-app "$bailong_resource_manifest" "$PWD/local-assets" "$staging/Contents/Resources"
 cp "${bailong_provider_icons[@]}" "$staging/Contents/Resources/"
+cp -R Resources/MathJax "$staging/Contents/Resources/"
 cp VERSION THIRD-PARTY-NOTICES.md "$staging/Contents/Resources/"
 cp -R "$bailong_localization_dir"/*.lproj "$staging/Contents/Resources/"
 cat > "$staging/Contents/Info.plist" <<PLIST

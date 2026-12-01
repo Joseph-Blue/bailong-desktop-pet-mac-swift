@@ -7,6 +7,9 @@ source scripts/build-preflight.sh
 source scripts/build-options.sh
 bailong_entry=dev; bailong_entry_command=run-dev.command
 bailong_parse_options "$@"
+if (( !bailong_check_only && !bailong_build_only )); then
+    bailong_stop_running_pet
+fi
 source scripts/build-resources.sh
 source scripts/pet-core.sh
 bailong_read_source

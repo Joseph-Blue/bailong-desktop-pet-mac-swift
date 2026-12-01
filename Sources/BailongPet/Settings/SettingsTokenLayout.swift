@@ -26,6 +26,13 @@ final class SettingsTokenLayoutManager:NSLayoutManager {
 
 // 非编辑状态沿用 NSTextField 的边框与焦点，仅正文使用与 field editor 相同的排版器。
 final class SettingsTokenFieldCell:NSTextFieldCell {
+    override func fieldEditor(for controlView: NSView) -> NSTextView? {
+        guard let field = controlView as? SettingsTemplateField else { return super.fieldEditor(for: controlView) }
+        let editor = field.tokenEditor
+        editor.allowsTokens = field.allowsTokens
+        return editor
+    }
+
     private enum SharedLayout {
         static let storage = NSTextStorage()
         static let manager = SettingsTokenLayoutManager()

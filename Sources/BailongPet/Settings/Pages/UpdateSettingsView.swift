@@ -9,7 +9,7 @@ struct UpdateSettingsView: View {
         Section {
             SettingsField(title: settingsText("search.add.text.108")) { Text(Paths.version) }
             SettingsField(title: settingsText("search.add.text.109")) {
-                Button(settingsText("settingsWindow.checkUpdate")) { UpdateWindow.show() }.buttonStyle(.borderedProminent)
+                Button(settingsText("settingsWindow.checkUpdate")) { UpdateWindow.show() }.buttonStyle(.borderedProminent).petAccentTint()
             }
             SettingsField(title: settingsText("search.add.text.110")) {
                 Button(settingsText("settingsWindow.updates.button")) {

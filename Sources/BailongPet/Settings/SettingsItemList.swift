@@ -85,7 +85,7 @@ private struct ItemListView: View {
                 }.scrollTargetLayout()
             }.scrollPosition(id:$selection.leading,anchor:.top)
             .accessibilityLabel(settingsText(section == .activity ? "settingsItemList.text.5" : "settingsItemList.text.4"))
-        }.padding(20).frame(maxWidth:720).frame(maxWidth:.infinity).modifier(PetAccentTint())
+        }.buttonStyle(PetRegularButtonStyle()).padding(20).frame(maxWidth:720).frame(maxWidth:.infinity)
     }
 
     @ViewBuilder private func itemRow(_ item: SettingsListItem,key: SettingsItemKey,index: Int) -> some View {

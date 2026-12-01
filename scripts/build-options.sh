@@ -5,8 +5,8 @@ bailong_usage() {
 无参运行'
     case "$bailong_entry" in
         app) print -r -- '  检查开发工具和运行素材，默认构建 arm64 App 到 dist/<VERSION>/arm64/。
-  构建完成后，可在交互终端选择在访达显示或打开 App。' ;;
-        dev) print -r -- '  检查开发工具和运行素材，默认以 arm64 启动开发程序。
+  构建完成后，可在访达中显示 App，或选择 2 退出旧桌宠并打开新 App。' ;;
+        dev) print -r -- '  先退出旧桌宠，再检查开发工具和运行素材，默认以 arm64 启动开发程序。
   源码与构建环境均未变化时复用上次编译结果。
   启动后显示协议、会话状态和逐段动画明细。' ;;
         launch) print -r -- '  按 VERSION 和本机架构打开 dist/<VERSION>/<架构>/ 下的 App。

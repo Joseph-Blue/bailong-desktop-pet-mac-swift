@@ -165,12 +165,12 @@ private struct DiagnosticsView: View {
                 Toggle(isOn: Binding(get: { display.pinned }, set: setPinned)) {
                     Label(L10n.text(.diagnostics, "diagnostics.pinLabel"), systemImage: "pin.fill")
                 }
-                .toggleStyle(.switch)
+                .toggleStyle(.switch).petAccentTint()
                 .controlSize(.small)
                 Spacer()
                 Button(L10n.text(.diagnostics, "diagnostics.closeButton"), action: close)
                 ReportCopyButton(title: L10n.text(.diagnostics, "diagnostics.copyButton"), value: report, didCopy: didCopy)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.borderedProminent).petAccentTint()
             }
             .padding(.horizontal, 12)
         }
@@ -218,7 +218,7 @@ final class DiagnosticsPanel: NSObject, NSWindowDelegate {
             didCopy: { [weak window] text in
                 if let window { Self.showCopiedInformation(text, for: window) }
             }
-        ).modifier(PetAccentTint()))
+        ).modifier(PetTheme()))
         NotificationCenter.default.addObserver(self, selector: #selector(keepOnScreen), name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
     func updatePin() {

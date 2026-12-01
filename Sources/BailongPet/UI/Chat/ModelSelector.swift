@@ -89,7 +89,7 @@ struct ModelChoicesView: View {
             controls.fixedSize(horizontal:false,vertical:true)
             ScrollView { controls }
         }.frame(width:contentWidth).frame(maxHeight:maximumSize.height).fixedSize(horizontal:false,vertical:true)
-        .modifier(PetAccentTint())
+        .modifier(PetTheme())
     }
     private var controls: some View {
         VStack(alignment:.leading,spacing:10) {
@@ -97,7 +97,7 @@ struct ModelChoicesView: View {
             Picker(text("heading"),selection:Binding(get:{ settings.models.first(where: { $0.model == settings.selectedModel })?.model ?? "" },set:{ settings.chooseModel($0.isEmpty ? nil : $0) })) {
                 Text(settings.defaultTitle).tag("")
                 ForEach(settings.models,id:\.model) { model in Text(model.displayName).tag(model.model) }
-            }.labelsHidden().disabled(settings.loading || settings.providerMismatch)
+            }.petFormPicker().disabled(settings.loading || settings.providerMismatch)
             HStack {
                 Text(text("refreshControls.text") + settings.effortTitle).fontWeight(.semibold).foregroundStyle(Color(nsColor:AppAccent.foregroundColor))
                 Spacer()
@@ -106,12 +106,12 @@ struct ModelChoicesView: View {
                         ForEach(settings.availableSpeeds,id:\.self) { speed in
                             Label { Text(speed.title) } icon: { if let icon = speed.icon { Image(nsImage:icon) } }.tag(speed)
                         }
-                    }.labelsHidden().fixedSize().disabled(settings.loading)
+                    }.petFormPicker().fixedSize().disabled(settings.loading)
                         .help(settings.currentModel?.tier(for:settings.speed)?.description ?? "")
                 } else {
                     Toggle(isOn:Binding(get:{ settings.speed == .fast },set:{ settings.chooseSpeed($0 ? .fast : .standard) })) {
                         Label(text("speedLabel"),systemImage:"bolt")
-                    }.toggleStyle(.switch).controlSize(.small)
+                    }.toggleStyle(.switch).petAccentTint().controlSize(.small)
                         .disabled(settings.loading || !settings.availableSpeeds.contains(.fast))
                         .help(text(settings.availableSpeeds.contains(.fast) ? "speedHelp" : "speedHelp.2"))
                 }
@@ -139,9 +139,9 @@ struct ModelChoicesView: View {
             HStack {
                 Button(text("refresh")) { settings.onLoad(true) }
                 Spacer()
-                Button(text("sync")) { settings.syncWithCodex() }.buttonStyle(.borderedProminent)
+                Button(text("sync")) { settings.syncWithCodex() }.buttonStyle(.borderedProminent).petAccentTint()
             }.disabled(settings.loading)
-        }.font(.system(size:fontSize)).padding(16)
+        }.buttonStyle(PetRegularButtonStyle()).font(.system(size:fontSize)).padding(16)
     }
     private var explanation: String {
         if settings.loading { return text("refreshControls.text.2") }

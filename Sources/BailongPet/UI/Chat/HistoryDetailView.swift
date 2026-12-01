@@ -90,8 +90,8 @@ struct HistoryDetailView: View {
                                    shortcut:state.shortcut,font:model.font,
                                    send:{send(nextTurnAfter)}).fixedSize()
                 }
-            }.padding(.horizontal,20).padding(.vertical,16)
-        }.modifier(PetAccentTint())
+            }.buttonStyle(PetRegularButtonStyle()).padding(.horizontal,20).padding(.vertical,16)
+        }
     }
     private func arrow(_ symbol:String,_ key:String,enabled:Bool,action:@escaping () -> Void) -> some View {
         Button(action:action) { Label(L10n.text(.conversation,key),systemImage:symbol) }

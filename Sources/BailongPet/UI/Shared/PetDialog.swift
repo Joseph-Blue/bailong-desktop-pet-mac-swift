@@ -31,7 +31,7 @@ final class PetDialog: ObservableObject {
         self.entry = entry; self.value = value
     }
     private func prepare() {
-        let host = NSHostingController(rootView: PetDialogContent(dialog: self).modifier(PetAccentTint()))
+        let host = NSHostingController(rootView: PetDialogContent(dialog: self).modifier(PetTheme()))
         window.contentViewController = host
         window.setContentSize(host.view.fittingSize)
     }
@@ -90,11 +90,11 @@ private struct PetDialogContent: View {
             }
             switch dialog.entry {
             case .none: EmptyView()
-            case .secure: SecureField(dialog.title, text: $dialog.value).labelsHidden().focused($inputFocused)
-            case .text: TextField(dialog.title, text: $dialog.value).labelsHidden().focused($inputFocused)
+            case .secure: SecureField(dialog.title, text: $dialog.value).labelsHidden().petFormTextField().focused($inputFocused)
+            case .text: TextField(dialog.title, text: $dialog.value).labelsHidden().petFormTextField().focused($inputFocused)
             case .options(let options):
                 HStack {
-                    TextField(dialog.title, text: $dialog.value).labelsHidden().focused($inputFocused)
+                    TextField(dialog.title, text: $dialog.value).labelsHidden().petFormTextField().focused($inputFocused)
                     Menu { ForEach(options.indices, id: \.self) { i in
                         Button(options[i]) { dialog.value = options[i] }
                     } } label: { Image(systemName: "chevron.down") }
@@ -117,9 +117,9 @@ private struct PetDialogContent: View {
         ForEach(order, id: \.self) { index in
             if dialog.copyDetail && index == dialog.primary {
                 ReportCopyButton(title: dialog.buttons[index], value: { dialog.detail ?? "" }, didCopy: { _ in })
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent).petAccentTint().keyboardShortcut(.defaultAction)
             } else if index == dialog.primary, dialog.destructive == nil {
-                Button(dialog.buttons[index]) { dialog.choose(index) }.buttonStyle(.borderedProminent)
+                Button(dialog.buttons[index]) { dialog.choose(index) }.buttonStyle(.borderedProminent).petAccentTint()
                     .keyboardShortcut(.defaultAction)
             } else if index == dialog.destructive {
                 Button(dialog.buttons[index], role: .destructive) { dialog.choose(index) }

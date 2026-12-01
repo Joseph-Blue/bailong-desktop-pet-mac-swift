@@ -1,5 +1,31 @@
 import AppKit
 
+private final class MarkdownTable: NSTextTable {
+    var rowCount = 0
+
+    override func drawBackground(for block: NSTextTableBlock, withFrame frame: NSRect, in view: NSView,
+                                 characterRange: NSRange, layoutManager: NSLayoutManager) {
+        super.drawBackground(for: block, withFrame: frame, in: view, characterRange: characterRange, layoutManager: layoutManager)
+        let first = block.startingColumn == 0, last = block.startingColumn + 1 == numberOfColumns
+        let top = block.startingRow == 0, bottom = block.startingRow + 1 == rowCount
+        guard first || last || top || bottom else { return }
+        // TextKit 传入整行等高的格框。将内侧边延伸到裁剪区外，只在表格四角留下圆弧。
+        let radius: CGFloat = 6
+        let left = first ? frame.minX + 0.5 : frame.minX - radius - 1
+        let right = last ? frame.maxX - 0.5 : frame.maxX + radius + 1
+        let upper = top ? frame.minY + 0.5 : frame.minY - radius - 1
+        let lower = bottom ? frame.maxY - 0.5 : frame.maxY + radius + 1
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(rect: frame).addClip()
+        let outline = NSBezierPath(roundedRect: NSRect(x: left, y: upper, width: right-left, height: lower-upper),
+                                   xRadius: radius, yRadius: radius)
+        NSColor.separatorColor.setStroke()
+        outline.lineWidth = 1
+        outline.stroke()
+    }
+}
+
 // Foundation 负责 Markdown 解析，AppKit 负责文字显示；原始历史仍保存原文。
 enum MarkdownText {
     static func renderUserInput(_ source:String,font:NSFont,linkColor:NSColor = AppAccent.foregroundColor) -> NSAttributedString {
@@ -19,15 +45,26 @@ enum MarkdownText {
     }
     static func render(_ source: String, font: NSFont = .systemFont(ofSize:14), color: NSColor = .labelColor,
                        lineSpacing: CGFloat = 4, paragraphSpacing: CGFloat = 12,inlineOnly:Bool = false,
-                       linkColor:NSColor = AppAccent.foregroundColor) -> NSAttributedString {
+                       linkColor:NSColor = AppAccent.foregroundColor, renderFormulas: Bool = true) -> NSAttributedString {
         // 生成中的 Markdown 可能尚未闭合，此时保留可解析内容或原文。
         let hasFileCitation = source.contains(CodexFileCitation.marker)
-        var parsed = (try? AttributedString(markdown:source,options:.init(interpretedSyntax:inlineOnly ? .inlineOnlyPreservingWhitespace : .full,failurePolicy:.returnPartiallyParsedIfPossible,appliesSourcePositionAttributes:hasFileCitation))) ?? AttributedString(source)
+        let mayHaveMath = MarkdownFormula.hasDelimiter(source)
+        func parse(_ text: String, positions: Bool) -> AttributedString {
+            (try? AttributedString(markdown: text, options: .init(
+                interpretedSyntax: inlineOnly ? .inlineOnlyPreservingWhitespace : .full,
+                failurePolicy: .returnPartiallyParsedIfPossible, appliesSourcePositionAttributes: positions))) ?? AttributedString(text)
+        }
+        var parsed = parse(source, positions: hasFileCitation || mayHaveMath)
+        var displaySource = source
         if hasFileCitation {
-            let displaySource = CodexFileCitation.markdown(source,parsed:parsed)
-            if displaySource != source {
-                parsed = (try? AttributedString(markdown:displaySource,options:.init(interpretedSyntax:inlineOnly ? .inlineOnlyPreservingWhitespace : .full,failurePolicy:.returnPartiallyParsedIfPossible))) ?? AttributedString(displaySource)
-            }
+            displaySource = CodexFileCitation.markdown(source, parsed: parsed)
+            if displaySource != source { parsed = parse(displaySource, positions: mayHaveMath) }
+        }
+        var formulas = [String:MarkdownFormula]()
+        if mayHaveMath {
+            let prepared = MarkdownFormula.prepare(displaySource, parsed: parsed)
+            formulas = prepared.1
+            if !formulas.isEmpty { parsed = parse(prepared.0, positions: false) }
         }
         var fragments = [Fragment](), tables = [Int:TableContent](), codeBlocks = [Int:(language:String,text:String)]()
         var previousItem: Int?
@@ -73,14 +110,25 @@ enum MarkdownText {
             if inline.contains(.strikethrough) {attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue}
             if let link = run.link {attributes.merge(LinkAppearance.attributes(for:link,color:linkColor)) {_,link in link}}
             var value = String(parsed[run.range].characters)
-            if let image = run.imageURL {
+            let formula = run.imageURL.flatMap { formulas[$0.absoluteString] }
+            if let formula { value = formula.source }
+            else if let image = run.imageURL {
                 // 保留图片入口，不再丢弃 Markdown 图片地址；不把远程图片下载到本机。
                 attributes.merge(LinkAppearance.attributes(for:image,color:linkColor)) {_,link in link}
                 let description = value.replacingOccurrences(of:"\u{FFFC}",with:"").trimmingCharacters(in:.whitespacesAndNewlines)
                 let name = image.lastPathComponent.isEmpty ? L10n.text(.tasks,"taskActivity.imageView") : image.lastPathComponent
                 value = L10n.text(.conversation,"markdownText.render.text.2") + (description.isEmpty ? name : description)
             }
-            let text = NSMutableAttributedString(string:prefix+value,attributes:attributes)
+            let text: NSMutableAttributedString
+            if renderFormulas, let formula, let math = formula.rendered(font: runFont, color: color) {
+                if formula.display && column == nil { paragraph.alignment = .center }
+                text = NSMutableAttributedString(string: prefix, attributes: attributes)
+                let rendered = NSMutableAttributedString(attributedString: math)
+                rendered.addAttributes(attributes, range: NSRange(location: 0, length: rendered.length))
+                text.append(rendered)
+            } else {
+                text = NSMutableAttributedString(string:prefix+value,attributes:attributes)
+            }
             if !prefix.isEmpty {text.removeAttribute(.inlineCode,range:NSRange(location:0,length:(prefix as NSString).length))}
             fragments.append(Fragment(block:block,table:tableID,code:codeID,text:text))
             if let id = codeID {
@@ -139,20 +187,26 @@ enum MarkdownText {
     private static func renderTable(_ content: TableContent, font: NSFont, color: NSColor, lineSpacing: CGFloat) -> NSAttributedString {
         let result = NSMutableAttributedString()
         guard !content.columns.isEmpty else {return result}
-        let table = NSTextTable()
+        let table = MarkdownTable()
+        table.rowCount = content.rows.count
         table.numberOfColumns = content.columns.count; table.layoutAlgorithm = .fixedLayoutAlgorithm
-        table.collapsesBorders = true; table.hidesEmptyCells = false
         table.setContentWidth(100,type:.percentageValueType)
+        // 同一行各格的上沿对齐，即使上一行的单元格换行数不同。
+        var topBorder: NSColor?
         for (rowIndex,rowID) in content.rows.enumerated() {
             for (columnIndex,column) in content.columns.enumerated() {
                 let block = NSTextTableBlock(table:table,startingRow:rowIndex,rowSpan:1,startingColumn:columnIndex,columnSpan:1)
-                block.setContentWidth(100/CGFloat(content.columns.count),type:.percentageValueType)
-                block.setWidth(6,type:.absoluteValueType,for:.padding)
-                block.setWidth(0.5,type:.absoluteValueType,for:.border)
-                block.setBorderColor(.separatorColor)
+                block.setWidth(6, type: .absoluteValueType, for: .padding)
+                if columnIndex > 0 {
+                    block.setWidth(1, type: .absoluteValueType, for: .border, edge: .minX)
+                    block.setBorderColor(.separatorColor, for: .minX)
+                }
+                if let topBorder {
+                    block.setWidth(1, type: .absoluteValueType, for: .border, edge: .minY)
+                    block.setBorderColor(topBorder, for: .minY)
+                }
                 // 顶部对齐在 SDK 26/27 中的 Swift 名称不同，原始值均为 0。
                 block.verticalAlignment = NSTextBlock.VerticalAlignment(rawValue:0)!
-                if content.headers.contains(rowID) {block.backgroundColor = .quaternaryLabelColor}
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.textBlocks = [block]; paragraph.lineSpacing = lineSpacing; paragraph.paragraphSpacing = 0
                 paragraph.lineBreakMode = .byWordWrapping
@@ -168,6 +222,7 @@ enum MarkdownText {
                 cell.addAttribute(.paragraphStyle,value:paragraph,range:NSRange(location:0,length:cell.length))
                 result.append(cell)
             }
+            topBorder = content.headers.contains(rowID) ? .tertiaryLabelColor : .separatorColor
         }
         return result
     }
