@@ -4,6 +4,8 @@
 
 ## 项目与分支
 
+- `joseph/codex-pet-core` 独立开发 Codex 专用桌宠，版本与构建入口见 [README](README.md)。该分支的 Rust 核心及平台前端位于 `codex-pet/`，下文有关白龙 Swift target、原作素材与打包的规则适用于旧工程。
+
 - 本工程为 Swift + AppKit 原生实现，公开仓库为 `Joseph-Blue/bailong-desktop-pet-mac-swift`。开发版本以根目录 [VERSION](VERSION) 为唯一来源，正式版信息见 [README](README.md)。
 - 开发分支为 `joseph/dev`（跟踪 `origin/joseph/dev`）；`main` 保留正式版源码与用户文档，不自动合并、变基或覆盖。
 - 相邻 Python 工程 `../bailong-desktop-pet`（基线 `v0.5.1 / b102e73`）仅作行为对照：按需只读对应函数，不整仓复制、不修改参考仓库、不运行 Windows 可执行文件。

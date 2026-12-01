@@ -1,91 +1,67 @@
-# 白龙桌宠Swift · Dev 开发分支
+# Codex 桌宠
 
-本分支（`joseph/dev`）维护 白龙桌宠Swift 的开发源码、架构文档与构建资源。开发版本见 [VERSION](VERSION)。
+`joseph/codex-pet-core` 是 Codex 专用桌宠的实验分支。Rust 管会话和请求归属，平台前端显示气泡、收集输入、播放用户自己的动画。新程序从 [codex-pet](codex-pet/) 构建，可在没有白龙素材的干净检出中使用。白龙 Swift 的开发历史保存在 `joseph/dev`，正式版在 `main`。
 
-普通用户请跳转 [main 主分支](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/tree/main) 以下载最新的正式版应用。
+## 从气泡回到哪个会话
 
-本项目基于 [jingh12312-rgb（風-隐）的 GPT白龙娘动态桌宠](https://github.com/jingh12312-rgb/bailong-desktop-pet)（参考基线 `v0.5.1 / b102e73`），使用 Swift + AppKit 原生重写并独立维护。角色动画采用透明 HEVC（HEVC with Alpha）与 AVFoundation 解码，由 CPU／vImage 完成线性光缩放与色彩转换；界面采用原生 AppKit 分栏与液态玻璃材质。
-
-本项目作者：**Joseph Blue（约瑟Blue）**。
-
-## Codex 最新版适配问题
-**⚠️ Codex 桌面端更新后（`26.1117.41037`）不再监听原有的本机 IPC 接口，导致桌宠打开指定 Codex 项目会话后，用户无法在桌宠 app 中提交回复/审批/问卷。
-详见 [Issue #2](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/issues/2)**
-
-**接收和记录消息、桌宠人设会话不受影响。**
-
-当前 dev 分支的最新源码，妥协方案是用 Codex 桌面端自带 CLI 的 queue （排队）恢复空闲会话的回复。排队（queue）消息会在原会话开启新一轮。任务执行中，桌宠暂时发不了插话（Steer）或排队（queue），得跳回 Codex 原窗口发。
-
-新版通信方案下，项目问卷仍会在桌宠里提醒，但无法提交，不得已只能跳回codex桌面端处理。旧版通信方案，普通问卷仍可在气泡里答。审批可以试着接 PermissionRequest Hook，尝试后发现，必须主动运行一个脚本以获取权限……暂时放弃。dev 分支进行了修复尝试，但尚无关键性修复成果。
-
-开发体验糟糕，希望 openai 那边是个 bug，而不是 feature 😡
-
-有兴趣的朋友，可以试试 `joseph/dev` 开发分支的最新版源码，看看还有什么能抢救的可能或必要吧。
-
-## 模块概览
-
-| 方向 | 核心实现 | 详细规范 |
+| 操作 | 已打开的本地 Desktop、CLI、IDE 会话 | 桌宠新建的独立会话 |
 | --- | --- | --- |
-| 动画与吸边 | `CALayer` 直接呈现透明 HEVC 帧；默认 512×512、满帧、12 帧缓冲与 24 MiB 开头缓存，支持平滑过渡、杂点清理、左右边缘与刘海吸边。 | [动画与吸边](docs/来源与架构.md#current-animation) |
-| 会话与进展 | 内置人设对话（`codex app-server`）与外部项目会话（只读 SQLite + 桌面 IPC）通道隔离；2 秒气泡首行与任务概览共用进展标题和图标，第二行仅显示新增细节，相同内容不重复弹出，重连提示除外。 | [会话与任务](docs/来源与架构.md#current-tasks) |
-| 气泡与窗口 | `NSGlassEffectView.contentView` 承载正文并补充非激活细微亮边；非激活面板保持前台应用输入焦点，支持卡片翻阅、审批问卷与输入窗四向避让。 | [气泡与显示](docs/来源与架构.md#current-bubble)、[输入与窗口](docs/来源与架构.md#current-windows) |
-| 历史与数据 | SQLite（schema 3）按需加载正文，提供每页 20 轮分页、全文搜索与关闭记录时的快照冻结；窗口关闭即释放排版缓存，各入口独立保留输入草稿。 | [历史与数据](docs/来源与架构.md#current-history) |
-| 额度与用量 | 按订阅档位展示 30 天额度或 5 小时／周额度、重置倒计时与重置卡；共用 `TokenDisclosureControl` 展开本轮及本机今日 Token 明细，支持可选运行内存 (RAM) 缓存与立即刷新。 | [额度与用量](docs/来源与架构.md#current-usage) |
-| 文件与工作区 | `FSEvents` 监听当前仓库变更，实时展示 Git 分支／状态与本轮 `fileChange` 增删统计；气泡内置任务信息栏（默认开启）与独立常驻「工作区状态条」（默认关闭）各自独立控制。 | [文件与产物](docs/来源与架构.md#current-files) |
-| 设置与外观 | 支持自定义称呼变量、台词试播、字号比例与强调色；前景文字按背景对比度动态适配明暗，配备无副作用的静态设置搜索索引与 JSON 导入导出。 | [设置与个性](docs/来源与架构.md#current-settings) |
-| 系统集成 | 支持指定显示器或随拖动跨屏、登录自启、随 Codex 桌面端启动、默认工作区管理与 GitHub 正式版更新检查。 | [构建与集成](docs/来源与架构.md#current-build) |
+| 接收消息 | 项目 Hook 提供用户输入、最后一条助手消息和中断事件 | app-server 提供助手消息和轮次状态 |
+| 回复 | 空闲时进原会话队列。执行中点「补一句」，工具结束或本轮收尾时，Hook 把补充交回同一轮 | 空闲时 `turn/start`，执行中 `turn/steer`，停止用 `turn/interrupt` |
+| 命令审批 | `PermissionRequest` 的 Bash 请求可允许一次、拒绝或交回 Codex | 在原连接回答命令、文件变更和权限请求 |
+| 问卷 | 模型调用本项目 MCP 工具 `ask_user` 时在气泡作答。外部原生 `request_user_input` 在出题宿主作答 | 原生 `item/tool/requestUserInput` 在气泡作答，保留原请求 ID 的数字或字符串类型 |
 
-默认构建 Apple Silicon（`arm64`），最低支持 macOS 14 Sonoma。界面布局和动画性能以 13 英寸 M1 MacBook Air 为最低工程标准。
+外部会话按目录和线程 ID 显示。Hook 公共输入提供会话身份，未标明发起窗口属于哪款客户端。队列回执只表示入队；执行和完成要等原宿主。Hook 的 `Stop` 携带最后一条助手消息；sidecar 的 `turn/completed` 携带实际终态。[Codex Hooks](https://developers.openai.com/codex/hooks/) · [Codex App Server](https://developers.openai.com/codex/app-server/)
 
-## 分支与发布规则
+## 在 Mac 上运行
 
-- `main` 仅存放正式版代码与面向普通用户的说明；`joseph/dev` 维护开发代码、完整变更记录、架构规范与待办清单。跨分支同步按需挑选提交，不自动合并或直接覆盖主线文档。
-- 开发分支不打应用版本标签，也不发布可执行程序 Release。开发期素材通过独立的 `dev-assets-*` Pre-release（标记为非 Latest）分发。
-- 应用内更新检查请求 GitHub `releases/latest` 正式接口，自动过滤草稿、预发布及带 `-dev`／`-rc` 后缀的版本，仅提示正式版更新并打开下载页面，不自动下载或替换应用。
-
-详见 [开发分支维护](docs/开发分支.md)。
-
-## 获取素材与构建
-
-首次构建需准备 Apple Command Line Tools 与开发素材包 **[bailong-dev-assets-2026-11-10.zip](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/releases/tag/dev-assets-2026-11-10)**。目录结构与制作工具见 [开发资源获取](docs/开发资源获取.md)。
-
-双击 `build.command` 可在终端交互完成环境检查、素材下载与打包；也可通过命令行直接执行：
+需要 Rust 1.89 或更新版本、Xcode 命令行工具和已配置的 Codex CLI。此分支的 macOS 前端面向 Apple Silicon、macOS 14 及以上。在仓库根目录运行：
 
 ```sh
-./build.command                   # 构建 Apple Silicon 正式结构 App
-./build.command --dmg              # 构建 App 并在同一目录输出 DMG
-./build.command x86_64            # 构建 Intel App
-./build.command --resources-zip /绝对路径/bailong-dev-assets-2026-11-10.zip
-                                  # 导入指定路径的素材包并构建
-./build.command --check           # 仅检查编译环境与运行素材
-./run-dev.command                 # 启动开发程序，默认显示协议、会话和逐段动画
-./run-dev.command --build-only     # 仅编译开发可执行文件（无需运行素材）
-./launch.command                  # 打开本机架构的已构建 App
+./build.command
+./launch.command
 ```
 
-三个入口均支持 `--help`、`-h`、`help` 和 `'?'`。参数有误时会显示原因和对应帮助。
+「新建会话…」选择工作目录后创建独立 sidecar。气泡顶部切换会话，● 表示有待处理请求。菜单栏可重新显示气泡、关闭空闲的独立会话，或退出桌宠。运行时从 `PATH` 查找 `codex`；设置 `CODEX_PET_CLI` 可指定 CLI 可执行文件的绝对路径。
 
-用 `./build.command --dmg-background '头图.png'` 可以为 DMG 指定 PNG 或 TIFF 头图。支持相对路径和绝对路径。[DMG 打包说明](docs/开发资源获取.md#dmg-打包)
+要换角色，在菜单栏选择「选择动画目录…」。目录中放入 `idle.gif`，可增加 `working.gif` 和 `waiting.gif`，分别对应处理中、等待答复。缺少某个动作时显示空闲动画。首次启动使用系统会话图标。
 
-**终端监视**默认开启，也可显式传入 `--monitor`。用 `--no-monitor` 从暂停状态启动，或用 `--no-monitor-animation` 收起逐段动画明细。交互终端按 `M` 暂停或恢复监视，按 `A` 切换逐段动画，无需回车。[终端监视说明](docs/开发资源获取.md#终端监视)
+## 连接外部宿主
 
-- **素材导入**：默认仅补齐缺失文件；追加 `--replace-resources` 会先备份同名旧文件至 `.build/resource-import/` 再替换，追加 `--download-resources` 则直接拉取清单指定版本的素材包。
-- **SDK 档位**：构建脚本自动检测当前 SDK 并选择最高可用档位（可通过 `BAILONG_BUILD_PROFILE=auto|full|glass|plain` 或 `SDKROOT` 显式指定）。三档编译产物的最低运行系统均为 macOS 14：
-  - `full`（SDK 27+）：启用液态玻璃（macOS 26+ 生效）与菜单图标强制显示（macOS 27+ 生效）；
-  - `glass`（SDK 26+）：启用液态玻璃，菜单图标遵循系统默认策略；
-  - `plain`（SDK 14+）：固定使用普通窗口材质。
-- **构建产物**：`build.command` 输出至 `dist/<VERSION>/<架构>/白龙桌宠Swift.app`（显式指定档位时追加 `<档位>/` 子目录），配套 `launch.command` 可直接打开对应架构产物。`run-dev.command` 输出至 `.build/dev/`（或 `.build/dev-x86_64/`），复用本机设置与历史数据；终端按 `^C` 会先请求应用优雅退出并显示 5 秒倒计时，超时仅终止本次启动的 PID。
+打开气泡的「项目 Hook」菜单，选择「登记项目 Hook…」并选中项目目录。气泡会调用 Codex 检查该项目实际发现、启用和信任的七项 Hook。提示「待信任」时，在该项目的 Codex CLI 中打开 `/hooks` 核对桌宠命令，再点「重新检查」。选择「选择项目并检查…」可只读查看其他项目；下次启动会检查上次选择的项目。
 
-## 源码结构与文档导航
+从仓库根目录运行登记脚本，指定要接入桌宠的 Codex 项目。目标就是当前项目时可使用 `.`。
 
-- **协作与架构**：[AGENTS.md](AGENTS.md)（开发协作规则） · [来源与架构](docs/来源与架构.md)（源码入口、现行行为与历史演进） · [维护 Skill](skills/bailong-macos-port/SKILL.md)
-- **进度与记录**：[TODO](todo.md)（待办与验收清单） · [CHANGELOG](CHANGELOG.md)（完整开发变更） · [开发变更索引](docs/开发变更索引.md)
+```sh
+python3 codex-pet/install-hooks.py /目标项目目录
+```
 
-## 致谢与问题反馈
+脚本调用已构建核心的 `hooks-config`，合并缺少的事件，并更新该核心命令的超时。Git 关联工作树共用主检出的 `.codex/hooks.json`。脚本为现有工作树补建用于发现这份配置的 `.codex` 目录；新建工作树后可再次登记。重复登记会保留已有配置。加 `--check` 只查询所选项目的状态，加 `--binary /程序路径` 指定核心程序。[Hook 配置与信任](https://developers.openai.com/codex/hooks/) · [Codex 项目配置加载实现](https://github.com/openai/codex/blob/rust-v0.170.0/codex-rs/config/src/loader/mod.rs)
 
-- 感谢原作者 jingh12312-rgb（風-隐）提供角色动画与主要交互设计。
-- 感谢 [ruyeli/bailong-desktop-pet-english](https://github.com/ruyeli/bailong-desktop-pet-english) 分享的 macOS SDK 兼容处理方案。
-- 感谢 [moon135246/bailong-desktop-pet-optimization](https://github.com/moon135246/bailong-desktop-pet-optimization) 在动作开头缓存与内存预算上的优化参考。
-- 图标许可原文见[第三方许可](THIRD-PARTY-NOTICES.md)，也可在「设置 → 关于 → 第三方许可」阅读。
-- 提交 [GitHub Issue](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/issues) 时，请附上应用版本号、macOS 版本与复现步骤；涉及会话同步或发送问题时，请一并说明 Codex 桌面端版本及会话类型（桌宠内置对话／Codex 项目会话）。
-- 欢迎 fork 本仓库，也欢迎提出建议或建设性批评。
+macOS 和 Linux 的 Hook 使用核心程序的绝对路径，Windows 的 Hook 从宿主的 `PATH` 查找 `codex-pet-core.exe`。原宿主、Hook 与气泡须在同一台机器、同一用户账户中。审批连接等候 110 秒，超时或桌宠退出后由原生审批接续。
+
+需要从外部会话发桌宠问卷时，在该项目的 `.codex/config.toml` 加入以下配置，将程序路径改成本机绝对路径。重载项目后可在会话中要求 Codex「用桌宠的 ask_user 问我」。原工具调用保持等待，答案作为其 MCP 结果返回。工具接受一个问题、可选选项与自由填写的答案。[Codex MCP 配置](https://developers.openai.com/codex/mcp/)
+
+```toml
+[mcp_servers.codex_pet]
+command = "/absolute/path/to/codex-pet-core"
+args = ["mcp"]
+tool_timeout_sec = 310
+```
+
+## 平台与开发入口
+
+核心源码在 [src](codex-pet/src/)，macOS 前端在 [main.swift](codex-pet/macos/main.swift)。其他平台前端可启动相同核心，通过标准输入输出逐行收发 JSON。架构与接口见[核心协议](codex-pet/README.md)。
+
+```sh
+cd codex-pet
+cargo build --locked
+```
+
+macOS 自动化覆盖原生 Hook 面板、并发审批、MCP 答复与撤回、sidecar 问卷和队列回执。单装 CLI 0.170.0 和桌面随附 CLI 0.171.0-alpha.13.2 均可向临时会话入队。
+
+Desktop 26.1120.50957 的一次真机测试中，Rust 核心向指定的已有空闲会话发出 Queue 消息。该会话新增一轮，返回了测试消息指定的唯一标记，轮次状态为 `completed`。测试直接调用核心的回复入口，气泡点击和 Hook 自动发现会话仍待联测。
+
+使用桌面随附 CLI 和本地响应桩，桌宠 sidecar 和共享同一个 app-server 的两个客户端各通过十次同轮插话测试。默认 Desktop 在本机没有可供桌宠连接的活动轮次控制端点。CLI 和 IDE 原窗口的端到端交互仍待验收。Windows 已通过 GNU 目标编译检查。
+
+Desktop 已有会话的「补一句」通过工具结束和本轮收尾两种真机测试。首次测试时，审核 Hook 前就打开的对话没有出现在气泡里。恢复同一对话后，两次均在原轮次收到补充。[Desktop 会话插话实验](codex-pet/Desktop会话插话实验.md)

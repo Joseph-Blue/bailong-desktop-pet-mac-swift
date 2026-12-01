@@ -1,4 +1,6 @@
 #!/bin/zsh
 set -eu
-if (( $# == 0 )) && [[ -t 0 && -t 1 ]]; then export BAILONG_INTERACTIVE="${BAILONG_INTERACTIVE:-1}"; fi
-exec "${0:A:h}/scripts/build.sh" "$@"
+cd "${0:A:h}/codex-pet"
+cargo build --locked --target-dir target
+install -m 644 install-hooks.py target/debug/install-hooks.py
+xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 macos/*.swift -o target/debug/CodexPetBubble
