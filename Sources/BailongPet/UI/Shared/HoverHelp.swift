@@ -16,6 +16,25 @@ extension NSView {
             .replacingOccurrences(of:"\u{FFFC}\t",with:"")
         setHoverHelp(accessibleText,styled:text,when:shouldShow)
     }
+    func setHoverHelp(whileInactive: Bool, textAtHover: @escaping () -> String) {
+        let old = objc_getAssociatedObject(self,&hoverHelpKey) as? HoverHelpTarget
+        old?.detach()
+        toolTip = nil
+        let target = HoverHelpTarget(view:self,text:"",styled:nil,shouldShow:nil)
+        target.textAtHover = textAtHover
+        target.whileInactive = whileInactive
+        objc_setAssociatedObject(self,&hoverHelpKey,target,.OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+    func dismissHoverHelp() {
+        if let target = objc_getAssociatedObject(self,&hoverHelpKey) as? HoverHelpTarget {
+            HoverHelpPresenter.shared.leave(target)
+        }
+    }
+    func refreshVisibleHoverHelp() {
+        if let target = objc_getAssociatedObject(self,&hoverHelpKey) as? HoverHelpTarget {
+            HoverHelpPresenter.shared.refresh(target)
+        }
+    }
     private func setHoverHelp(_ text:String?,styled:NSAttributedString?,when shouldShow:(() -> Bool)?) {
         let old = objc_getAssociatedObject(self,&hoverHelpKey) as? HoverHelpTarget
         if old?.text == text,old?.styled == styled {
@@ -44,6 +63,8 @@ private final class HoverHelpTarget: NSResponder {
     weak var view: NSView?
     let text: String
     let styled: NSAttributedString?
+    var textAtHover: (() -> String)?
+    var whileInactive = false
     var shouldShow:(() -> Bool)?
     private var area: NSTrackingArea!
     init(view:NSView,text:String,styled:NSAttributedString?,shouldShow:(() -> Bool)?) {
@@ -82,7 +103,11 @@ private final class HoverHelpPresenter {
             self?.dismiss(); return event
         }
         for name in [NSWindow.willCloseNotification,NSWindow.didMiniaturizeNotification,NSWindow.didResignKeyNotification,NSApplication.didResignActiveNotification,NSMenu.didBeginTrackingNotification] {
-            notifications.append(NotificationCenter.default.addObserver(forName:name,object:nil,queue:.main) { [weak self] _ in self?.dismiss() })
+            notifications.append(NotificationCenter.default.addObserver(forName:name,object:nil,queue:.main) { [weak self] note in
+                if self?.target?.whileInactive == true &&
+                    (note.name == NSWindow.didResignKeyNotification || note.name == NSApplication.didResignActiveNotification) { return }
+                self?.dismiss()
+            })
         }
     }
     func enter(_ next:HoverHelpTarget) {
@@ -97,8 +122,14 @@ private final class HoverHelpPresenter {
         pending = job; DispatchQueue.main.asyncAfter(deadline:.now()+0.2,execute:job)
     }
     func leave(_ previous:HoverHelpTarget) {if target === previous {dismiss()}}
+    func refresh(_ help:HoverHelpTarget) {
+        guard target === help, panel.isVisible, pending == nil, let window = help.view?.window, window.isVisible else { return }
+        show(help,window:window)
+    }
     private func show(_ help:HoverHelpTarget,window:NSWindow) {
         generation += 1; pending = nil
+        panel.hidesOnDeactivate = !help.whileInactive
+        let text = help.textAtHover?() ?? help.text
         panel.appearance = window.effectiveAppearance
         let mouse = NSEvent.mouseLocation
         guard let screen = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
@@ -106,20 +137,20 @@ private final class HoverHelpPresenter {
         let attributes: [NSAttributedString.Key:Any] = [.font:font,.foregroundColor:NSColor.labelColor]
         let value: NSAttributedString
         if let styled = help.styled { value = styled }
-        else if help.text.contains("\t") {
-            let cells = help.text.components(separatedBy:"\n").map { row in
+        else if text.contains("\t") {
+            let cells = text.components(separatedBy:"\n").map { row in
                 row.components(separatedBy:"\t").map { NSAttributedString(string:$0,attributes:attributes) }
             }
             value = InlineStatusLayout.tabbedRows(cells,font:font)
-        } else { value = NSAttributedString(string:help.text,attributes:attributes) }
+        } else { value = NSAttributedString(string:text,attributes:attributes) }
 
         let naturalWidth = max(20,ceil(value.boundingRect(with:NSSize(width:CGFloat.greatestFiniteMagnitude,height:CGFloat.greatestFiniteMagnitude),
             options:[.usesLineFragmentOrigin,.usesFontLeading]).width) + 4)
         func measure(_ width: CGFloat) -> NSSize {
             let body = Group {
-                if help.styled != nil || help.text.contains("\t") {
+                if help.styled != nil || text.contains("\t") {
                     SelectableTextBlock(value:value)
-                } else { Text(verbatim:help.text).font(Font(font)).frame(maxWidth:.infinity,alignment:.leading) }
+                } else { Text(verbatim:text).font(Font(font)).frame(maxWidth:.infinity,alignment:.leading) }
             }.frame(width:width).fixedSize(horizontal:false,vertical:true)
                 .padding(.horizontal,9).padding(.vertical,6)
                 .background(.regularMaterial,in:RoundedRectangle(cornerRadius:6))

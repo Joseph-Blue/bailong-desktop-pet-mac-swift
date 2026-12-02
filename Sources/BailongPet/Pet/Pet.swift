@@ -305,6 +305,7 @@ final class PetController: NSObject, NSMenuDelegate {
                 if !self.hidden {
                     self.view.displayIfNeeded()
                     self.visibilityFade.setVisible(true)
+                    if self.quotaRing != nil { self.placeBubble() }
                 }
             }
             self.greetOnFirstAppearance()
@@ -855,6 +856,18 @@ final class PetController: NSObject, NSMenuDelegate {
         toastActivities[key] = snapshot
         progressToastKey = key; progressBubble.showProgressToast(content,timing:timing,conversation:thread); placeBubble()
     }
+    private var quotaRing: QuotaRingPanel?
+    func setQuotaRing(_ state: QuotaRingPresentation?) {
+        guard let state else {
+            quotaRing?.orderOut(nil)
+            quotaRing = nil
+            return
+        }
+        if let quotaRing { quotaRing.update(state) }
+        else { quotaRing = QuotaRingPanel(state:state) { [weak self] in self?.onQuota() } }
+        placeBubble()
+    }
+
     func placeBubble() {
         let anchor = bubbleAttachmentFrame
         bubbleAnchor = BubbleAnchor(frame:anchor,screen:screen.visibleFrame,dock:dock)
@@ -864,7 +877,14 @@ final class PetController: NSObject, NSMenuDelegate {
             let frame = dock.targetFrame
             return CGRect(x:frame.minX,y:top-frame.maxY,width:frame.width,height:frame.height)
         }
-        let obstacles = [composerVisible ? composerFrame() : nil,workspaceFrame(),attachedWindow].compactMap {$0}
+        var obstacles = [composerVisible ? composerFrame() : nil,workspaceFrame(),attachedWindow].compactMap {$0}
+        if let quotaRing {
+            if hidden || animation == nil { quotaRing.orderOut(nil) }
+            else {
+                quotaRing.place(near:anchor,in:screen.visibleFrame,preferLeft:dock == "right",avoiding:obstacles)
+                obstacles.append(quotaRing.frame)
+            }
+        }
         if bubble.visible {bubble.place(near:anchor,screen:screen,dock:dock,avoiding:obstacles)}
         if progressBubble.visible {
             if bubble.blocksProgressToast || composerVisible {progressBubble.hide(); return}
@@ -995,6 +1015,7 @@ final class PetController: NSObject, NSMenuDelegate {
             interaction()
             onVisibility(true)
         }
+        if quotaRing != nil { placeBubble() }
         if !hidden { configureAnimationTimer() }
         updateMotionDisplayLink(); refreshMenu(); greetOnFirstAppearance()
     }
@@ -1204,6 +1225,7 @@ final class PetController: NSObject, NSMenuDelegate {
     }
     func prepareForExit(_ completion: @escaping () -> Void) {
         exiting = true
+        quotaRing?.orderOut(nil)
         landAfterThrow()
         stopWindowDockMonitoring()
         updateVisibleActivity()

@@ -16,6 +16,12 @@
 
 /* 额度重置与倒计时 */
 /* 参数 %1$@ = $0 */
+"quota.hover.cards" = "剩余额度重置卡：%@";
+"quota.hover.cardCount" = "%@张";
+"quota.hover.credits" = "可用点数：%@";
+"quota.hover.countdown" = "%@后重置";
+"quota.hover.awaitingReset" = "等待重置确认";
+"quota.hover.updated" = "数据更新于 %@";
 "quotaResetCards.number.text" = "剩余 %1$@ 张";
 "quotaResetCards.number.text.2" = "暂未提供";
 "quotaResetCards.number.text.3" = "过期时间暂未提供";
@@ -94,7 +100,7 @@
 "presentation.periodTitle.text.7" = "%.0f 分钟额度";
 /* 参数 %1$@ = index+1 */
 "presentation.overview.text" = "额度组 %1$@";
-"presentation.overview.text.2" = "剩余 %.0f%%";
+"presentation.overview.text.2" = "剩余 %@%%";
 "presentation.overview.text.3" = "暂未提供";
 "presentation.overview.text.4" = "重置时间暂未提供";
 "presentation.overview.text.5" = "已用 ";

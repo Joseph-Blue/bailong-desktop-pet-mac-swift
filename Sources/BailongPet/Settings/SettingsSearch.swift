@@ -57,6 +57,7 @@ struct SettingsSearchEntry {
             "search.add.text.88":L10n.text(.settings,"search.add.text.126"),
             "search.add.text.89":L10n.text(.settings,"search.add.text.126"),
             "search.add.text.95":L10n.text(.settings,"search.add.text.127"),
+            "quota.interval.title":L10n.text(.settings,"quota.interval.condition"),
             "search.add.text.102":L10n.text(.settings,"search.add.text.128"),
             "activity.dragTiltEnabled.title":L10n.text(.settings,"search.add.text.127"),
             "activity.dragTiltIntensity.title":L10n.text(.settings,"activity.dragTiltIntensity.condition"),
@@ -113,7 +114,7 @@ struct SettingsSearchEntry {
         add(.developer,L10n.text(.settings,"search.add.text.92"),titleKeys:["search.add.text.93"],L10n.text(.settings,"search.add.text.94"))
         add(.developer,L10n.text(.settings,"search.add.text.92"),titleKeys:["search.add.text.95","search.add.text.96"],L10n.text(.settings,"search.add.text.97"))
         add(.developer,L10n.text(.settings,"search.add.text.92"),titleKeys:["search.add.text.98"],L10n.text(.settings,"search.add.text.99"))
-        add(.developer,L10n.text(.settings,"search.add.text.100"),titleKeys:["search.add.text.101","search.add.text.102"],L10n.text(.settings,"search.add.text.103"))
+        add(.developer,L10n.text(.settings,"search.add.text.100"),titleKeys:["search.add.text.101","search.add.text.102","quota.poll.title","quota.interval.title","quota.ring.title"],L10n.text(.settings,"search.add.text.103"))
         add(.developer,L10n.text(.settings,"search.add.text.104"),titleKeys:["search.add.text.105"],L10n.text(.settings,"search.add.text.106"))
         add(.updates,L10n.text(.settings,"search.add.text.107"),titleKeys:["search.add.text.108","search.add.text.109","search.add.text.110"],L10n.text(.settings,"search.add.text.111"))
         add(.updates,L10n.text(.settings,"search.add.text.112"),titleKeys:["search.add.text.113"],L10n.text(.settings,"search.add.text.114"))

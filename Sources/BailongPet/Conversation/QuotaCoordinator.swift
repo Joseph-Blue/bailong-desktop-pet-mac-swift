@@ -27,6 +27,19 @@ final class QuotaCoordinator {
     private let directory:() -> String?
     private let isClosing:() -> Bool
     private let localUsage = LocalDailyTokenReader()
+    private lazy var monitor: QuotaMonitor = {
+        let monitor = QuotaMonitor(pet:pet)
+        monitor.onRefresh = { [weak self] in self?.startQuery(background:true) }
+        return monitor
+    }()
+    private var configured = false
+    private var requestDirectory: String?
+    private var wantsDetails = false
+    private var readUsageForDetails = false
+    private var lastConnection: Int?
+    private var lastAccount: NSDictionary?
+    private var requiresLiveRead = false
+    private var providerConfirmed = false
     private var quotaSerial = 0, quotaRequestInFlight = false
     private var quotaAccount:[String:Any]?
     private var apiProvider:APIProviderIdentity?
@@ -42,82 +55,149 @@ final class QuotaCoordinator {
         self.pet = pet; self.connection = connection; self.directory = directory; self.isClosing = isClosing
         preferencesObserver = NotificationCenter.default.addObserver(forName:PetPreferences.didChange,object:pet.preferences,queue:.main) { [weak self] note in
             let keys = note.userInfo?["keys"] as? [String] ?? []
-            guard keys.contains("quotaCacheEnabled") || keys.contains("quotaCacheSeconds"),let self else {return}
+            guard let self else { return }
+            if !Set(keys).isDisjoint(with:["quotaPolling","quotaPollMinutes","quotaRing"]) {
+                self.configureMonitor(settingsChanged:true)
+            }
+            guard keys.contains("quotaCacheEnabled") || keys.contains("quotaCacheSeconds") else { return }
             self.cachedQuota = nil; self.cachedAPIProviderUsage = nil; self.cacheGeneration += 1
         }
     }
     deinit {
         if let preferencesObserver {NotificationCenter.default.removeObserver(preferencesObserver)}
     }
+    func configureMonitor(identityChanged: Bool = false, settingsChanged: Bool = false) {
+        guard !isClosing() else { return }
+        let current = directory()
+        let changed = current != requestDirectory || identityChanged
+        guard changed || settingsChanged || !configured else { return }
+        configured = true
+        if changed {
+            requestDirectory = current
+            quotaSerial += 1
+            quotaRequestInFlight = false
+            cachedQuota = nil
+            cachedAPIProviderUsage = nil
+            lastAccount = nil
+            cacheGeneration += 1
+        }
+        monitor.configure(workspace:current, identityChanged:identityChanged)
+        if changed && pet.quotaActive && pet.bubble.visible && pet.bubble.kind.hasPrefix("quota") {
+            dailyUsage = .loading
+            startQuery(background:true)
+        }
+    }
+
     func cancel() {
-        quotaSerial += 1; quotaRequestInFlight = false; quotaAccount = nil; apiProvider = nil; quotaValue = nil
-        cachedQuota = nil; cachedAPIProviderUsage = nil; cachedAt = nil; cacheGeneration += 1
+        monitor.stop()
+        quotaSerial += 1
+        quotaRequestInFlight = false
         if pet.quotaActive && pet.bubble.kind.hasPrefix("quota") {pet.bubble.hide()}
         pet.quotaActive = false
     }
 
-    func query(forceRefresh:Bool = false) {
-        guard !(quotaRequestInFlight && pet.quotaActive) else {return}
-        quotaRequestInFlight = true; pet.quotaActive = true; quotaSerial += 1; let serial = quotaSerial
-        quotaAccount = nil; apiProvider = nil; quotaValue = nil; cachedAt = nil; dailyUsage = .loading; presented = false; localUsageRequested = false
-        let cacheGeneration = self.cacheGeneration
-        if forceRefresh {cachedQuota = nil; cachedAPIProviderUsage = nil}
+    func query(forceRefresh: Bool = false) {
+        configureMonitor()
+        monitor.retryIfNeeded(workspace:directory())
+        if quotaRequestInFlight && wantsDetails && pet.quotaActive && pet.bubble.visible && pet.bubble.kind == "quotaLoading" { return }
+        wantsDetails = true
+        readUsageForDetails = true
+        dailyUsage = .loading
+        pet.quotaActive = true
+        presented = false
         if !pet.isDocked && !pet.isThrowing {pet.play(pet.catalog.quotaAnimation,"quota")}
         pet.say(pet.preferences.statusLine("quotaLoadingTemplate"),kind:"quotaLoading",personalizeTitle:false,userRequested:true)
+        if !quotaRequestInFlight { startQuery(background:false, forceRefresh:forceRefresh) }
+    }
+
+    private func startQuery(background: Bool, forceRefresh: Bool = false) {
+        guard !isClosing() else { return }
+        if quotaRequestInFlight {
+            if background { requiresLiveRead = true }
+            return
+        }
+        requiresLiveRead = background || forceRefresh
+        providerConfirmed = false
+        if background {
+            wantsDetails = pet.quotaActive && pet.bubble.visible && pet.bubble.kind.hasPrefix("quota")
+            presented = wantsDetails && pet.bubble.kind == "quota"
+            readUsageForDetails = wantsDetails && (!presented || dailyUsage.isLoading)
+        }
+        quotaRequestInFlight = true
+        quotaSerial += 1
+        let serial = quotaSerial
+        let previousProvider = apiProvider
+        quotaAccount = nil; apiProvider = nil; quotaValue = nil; cachedAt = nil
+        localUsageRequested = false
+        if !background { dailyUsage = .loading }
+        let generation = cacheGeneration
         connection.connect { [weak self] error in
-            guard let self else{return}
-            if let error {self.quotaResult(serial,.failure(error));return}
-            guard serial == self.quotaSerial, self.pet.quotaActive, !self.isClosing() else {return}
-            self.readAPIProvider(serial) { provider in
-                guard serial == self.quotaSerial,self.pet.quotaActive,!self.isClosing() else {return}
-                if let provider {
+            guard let self, serial == self.quotaSerial, !self.isClosing() else { return }
+            if let error { self.finishFailure(serial,error); return }
+            let connectionID = self.connection.connectionGeneration
+            if let previous = self.lastConnection, previous != connectionID {
+                self.monitor.configure(workspace:self.directory(),identityChanged:true,requestRefresh:false)
+            }
+            self.lastConnection = connectionID
+            var params: [String:Any] = ["includeLayers":false]
+            if let cwd = self.requestDirectory, !cwd.isEmpty { params["cwd"] = cwd }
+            self.connection.call("config/read",params) { result in
+                guard serial == self.quotaSerial, !self.isClosing() else { return }
+                if case .success(let value) = result { self.providerConfirmed = value["config"] is [String:Any] }
+                if !self.providerConfirmed {
+                    let error: Error
+                    if case .failure(let cause) = result { error = cause }
+                    else { error = PetFailure(message:"未读到工作区供应商配置") }
+                    if background { self.finishFailure(serial,error); return }
+                    self.monitor.unavailable(error.localizedDescription)
+                }
+                if case .success(let value) = result, let config = value["config"] as? [String:Any],
+                   let provider = APIProviderDirectory.thirdParty(in:config) {
                     self.apiProvider = provider
-                    if !forceRefresh,let usage = self.cachedAPIProviderUsage?.reusable(
-                        provider:provider,generation:cacheGeneration,
-                        enabled:self.pet.preferences.bool("quotaCacheEnabled"),
+                    if previousProvider != provider && self.wantsDetails {
+                        self.dailyUsage = .loading
+                        self.readUsageForDetails = true
+                    }
+                    self.cachedQuota = nil
+                    self.monitor.provider(provider)
+                    if !self.requiresLiveRead, let usage = self.cachedAPIProviderUsage?.reusable(
+                        provider:provider,generation:generation,enabled:self.pet.preferences.bool("quotaCacheEnabled"),
                         seconds:self.pet.preferences.number("quotaCacheSeconds")) {
                         self.dailyUsage = usage
                         self.cachedAt = self.cachedAPIProviderUsage?.fetchedAt
                         self.quotaResult(serial,.success([:]),loadUsage:false)
-                        return
+                    } else {self.quotaResult(serial,.success([:]),loadUsage:self.readUsageForDetails)}
+                } else if !self.requiresLiveRead, let cached = self.freshCache() {
+                    self.connection.call("account/read",["refreshToken":false]) { result in
+                        guard serial == self.quotaSerial, !self.isClosing() else {return}
+                        switch result {
+                        case .failure(let error): self.finishFailure(serial,error)
+                        case .success(let response):
+                            if !self.requiresLiveRead, generation == self.cacheGeneration, self.freshCache() != nil,
+                               let account = response["account"] as? [String:Any], let previous = cached.snapshot.account,
+                               NSDictionary(dictionary:previous).isEqual(to:account) {
+                                self.quotaAccount = account
+                                if self.providerConfirmed { self.monitor.record(cached.snapshot) }
+                                self.cachedAt = cached.snapshot.fetchedAt
+                                self.quotaResult(serial,.success(cached.snapshot.value))
+                            } else {self.requestQuota(serial,cacheGeneration:generation)}
+                        }
                     }
-                    self.quotaResult(serial,.success([:]))
-                    return
+                } else {
+                    if previousProvider != nil && self.wantsDetails {
+                        self.dailyUsage = .loading
+                        self.readUsageForDetails = true
+                    }
+                    self.requestQuota(serial,cacheGeneration:generation)
                 }
-                self.continueSubscriptionQuery(serial,cacheGeneration:cacheGeneration,forceRefresh:forceRefresh)
             }
         }
     }
-    private func readAPIProvider(_ serial:Int,_ completion:@escaping (APIProviderIdentity?) -> Void) {
-        var params:[String:Any] = ["includeLayers":false]
-        if let directory = directory()?.trimmingCharacters(in:.whitespacesAndNewlines),!directory.isEmpty {params["cwd"] = directory}
-        connection.call("config/read",params) { result in
-            guard serial == self.quotaSerial else {return}
-            guard case .success(let value) = result,let config = value["config"] as? [String:Any] else {
-                completion(nil);return
-            }
-            completion(APIProviderDirectory.thirdParty(in:config))
-        }
-    }
-    private func continueSubscriptionQuery(_ serial:Int,cacheGeneration:Int,forceRefresh:Bool) {
-        guard serial == quotaSerial,pet.quotaActive,!isClosing() else {return}
-            if !forceRefresh,let cached = self.freshCache() {
-                // 只复用同一连接、同一账号的额度；不读取登录文件或凭证。
-                self.connection.call("account/read",["refreshToken":false]) { [weak self] result in
-                    guard let self,serial == self.quotaSerial,self.pet.quotaActive,!self.isClosing() else {return}
-                    switch result {
-                    case .failure(let error):
-                        self.cachedQuota = nil; self.quotaResult(serial,.failure(error))
-                    case .success(let response):
-                        if cacheGeneration == self.cacheGeneration,self.freshCache() != nil,
-                           let account = response["account"] as? [String:Any],let previous = cached.snapshot.account,
-                           NSDictionary(dictionary:previous).isEqual(to:account) {
-                            self.quotaAccount = account; self.cachedAt = cached.snapshot.fetchedAt
-                            self.quotaResult(serial,.success(cached.snapshot.value))
-                        } else {self.requestQuota(serial,cacheGeneration:cacheGeneration)}
-                    }
-                }
-            } else {self.requestQuota(serial,cacheGeneration:cacheGeneration)}
+
+    private func finishFailure(_ serial: Int, _ error: Error) {
+        cachedQuota = nil
+        monitor.unavailable(error.localizedDescription)
+        quotaResult(serial,.failure(error),loadUsage:readUsageForDetails)
     }
     private func freshCache() -> CachedQuota? {
         guard pet.preferences.bool("quotaCacheEnabled"),let cachedQuota,connection.isConnected,
@@ -131,23 +211,40 @@ final class QuotaCoordinator {
         cachedQuota = nil
         let connectionGeneration = connection.connectionGeneration
         let query = QuotaQuery { [weak self] result in
-            guard let self,serial == self.quotaSerial,self.pet.quotaActive,!self.isClosing() else {return}
+            guard let self,serial == self.quotaSerial,!self.isClosing() else {return}
             switch result {
             case .success(let snapshot):
+                if self.providerConfirmed { self.monitor.record(snapshot) }
                 self.quotaAccount = snapshot.account
                 if self.apiProvider == nil,self.pet.preferences.bool("quotaCacheEnabled"),cacheGeneration == self.cacheGeneration,
                    connectionGeneration == self.connection.connectionGeneration,snapshot.account != nil {
                     self.cachedQuota = CachedQuota(snapshot:snapshot,connectionGeneration:connectionGeneration)
                 }
-                self.quotaResult(serial,.success(snapshot.value))
-            case .failure(let error):self.quotaResult(serial,.failure(error))
+                self.quotaResult(serial,.success(snapshot.value),loadUsage:self.readUsageForDetails)
+            case .failure(let error):self.finishFailure(serial,error)
             }
         }
-        query.start { [connection = self.connection] method,params,reply in connection.call(method,params,completion:reply) }
+        query.start { [connection] method,params,reply in
+            connection.call(method,params) { [weak self] response in
+                guard let self, self.quotaSerial == serial, !self.isClosing() else { return }
+                if method == "account/read", case .success(let value) = response {
+                    let account = value["account"] as? NSDictionary
+                    if let previous = self.lastAccount, previous != account {
+                        self.monitor.configure(workspace:self.directory(),identityChanged:true,requestRefresh:false)
+                        if case .failure(let error) = self.quotaValue { self.monitor.unavailable(error.localizedDescription) }
+                    }
+                    self.lastAccount = account
+                }
+                reply(response)
+            }
+        }
     }
     func quotaResult(_ serial: Int, _ result: Result<[String:Any],Error>,loadUsage:Bool = true) {
-        guard serial == quotaSerial && pet.quotaActive && !isClosing() else{return}
-        quotaRequestInFlight = false; quotaValue = result; render(serial)
+        guard serial == quotaSerial && !isClosing() else{return}
+        quotaRequestInFlight = false
+        quotaValue = result
+        guard wantsDetails, pet.quotaActive, pet.bubble.visible, pet.bubble.kind.hasPrefix("quota") else {return}
+        render(serial)
         guard loadUsage else {localUsageRequested = true; return}
         guard !localUsageRequested else {return}
         localUsageRequested = true

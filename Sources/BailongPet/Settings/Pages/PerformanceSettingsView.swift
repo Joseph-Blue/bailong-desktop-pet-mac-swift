@@ -39,6 +39,11 @@ struct PerformanceSettingsView: View {
             if preferences.bool("quotaCacheEnabled") {
                 number("search.add.text.102", "quotaCacheSeconds", "activity.leisureInterval.suffix")
             }
+            toggle("quota.poll.title", "quotaPolling", "quota.poll.detail")
+            if preferences.bool("quotaPolling") {
+                number("quota.interval.title", "quotaPollMinutes", "messages.taskReminderEnabled.title.2")
+            }
+            toggle("quota.ring.title", "quotaRing", "quota.ring.detail")
         } header: { heading("search.add.text.100", AppIcons.quotaSymbol) }
         Section {
             toggle("search.add.text.105", "showDiagnostics")
@@ -55,6 +60,7 @@ struct PerformanceSettingsView: View {
            ["search.add.text.88", "search.add.text.89"].map(settingsText).contains(entry.title) { return entry.group }
         if !preferences.bool("bubbleMotion"), entry.title == settingsText("search.add.text.95") { return entry.group }
         if !preferences.bool("quotaCacheEnabled"), entry.title == settingsText("search.add.text.102") { return entry.group }
+        if !preferences.bool("quotaPolling"), entry.title == settingsText("quota.interval.title") { return entry.group }
         return entry.title
     }
 

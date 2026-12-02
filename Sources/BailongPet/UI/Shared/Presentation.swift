@@ -159,7 +159,15 @@ enum QuotaPresentation {
         let date = Date(timeIntervalSince1970:seconds)
         return resetDateText(date)+"\t"+countdown(until:date,now:now)
     }
-    private static func periodTitle(minutes: Double?, role: String, monthlyOnly: Bool) -> String {
+    static func remainingText(_ percent: Double) -> String {
+        let rounded = (percent * 10).rounded() / 10
+        let amount: String
+        if rounded == 100 && percent < 100 { amount = ">99.9" }
+        else if rounded == 0 && percent > 0 { amount = "<0.1" }
+        else { amount = percent.formatted(.number.precision(.fractionLength(0...1))) }
+        return L10n.format(.usage,"presentation.overview.text.2",amount)
+    }
+    static func periodTitle(minutes: Double?, role: String, monthlyOnly: Bool) -> String {
         if monthlyOnly {return L10n.text(.usage,"presentation.periodTitle.text")}
         guard let minutes, minutes > 0 else {return role == "primary" ? L10n.text(.usage,"presentation.periodTitle.text.2") : L10n.text(.usage,"presentation.periodTitle.text.3")}
         if abs(minutes-43200) <= 2160 {
@@ -174,19 +182,76 @@ enum QuotaPresentation {
         }
         return String(format:L10n.text(.usage,"presentation.periodTitle.text.7"),minutes)
     }
-    static func overview(_ value: [String:Any], account: [String:Any]?, now: Date = Date()) -> QuotaOverview {
+    private static func buckets(in value: [String:Any]) -> [[String:Any]] {
         let map = value["rateLimitsByLimitId"] as? [String:[String:Any]] ?? [:]
-        var buckets = map.keys.sorted {a,b in a == "codex" && b != "codex" || a != "codex" && b != "codex" && a < b}.compactMap {map[$0]}
-        if buckets.isEmpty, let legacy = value["rateLimits"] as? [String:Any] {buckets = [legacy]}
-        let bucketPlan = buckets.compactMap {string($0["planType"])}.first(where:{$0 != "unknown"})
+        if map.isEmpty { return (value["rateLimits"] as? [String:Any]).map { [$0] } ?? [] }
+        return map.keys.sorted { a,b in
+            a == "codex" && b != "codex" || a != "codex" && b != "codex" && a < b
+        }.compactMap { map[$0] }
+    }
+    private static func bucketPlan(in buckets: [[String:Any]]) -> String? {
+        buckets.lazy.compactMap { string($0["planType"]) }.first { $0 != "unknown" }
+    }
+    private static func subscription(_ bucketPlan: String?, account: [String:Any]?) -> QuotaOverview {
+        let name = plan(bucketPlan,account:account)
+        return QuotaOverview(plan:name,rows:[],management:.forAccount(account,plan:name))
+    }
+    private static func bucketPrefix(_ bucket: [String:Any], index: Int, count: Int) -> String {
+        guard count > 1 else { return "" }
+        let name = string(bucket["limitName"]) ?? string(bucket["limitId"])
+            ?? L10n.format(.usage,"presentation.overview.text",String(index+1))
+        return name + " · "
+    }
+
+    private struct CreditBalance {
+        let prefix: String
+        let amount: String
+        let isBalance: Bool
+
+        init?(_ bucket: [String:Any], prefix: String) {
+            guard let credits = bucket["credits"] as? [String:Any] else { return nil }
+            self.prefix = prefix
+            let unlimited = credits["unlimited"] as? Bool == true
+            let balance = string(credits["balance"])
+            isBalance = !unlimited && balance != nil
+            if unlimited { amount = L10n.text(.usage,"presentation.amount") }
+            else if let balance { amount = balance }
+            else if credits["hasCredits"] as? Bool == false { amount = L10n.text(.usage,"presentation.overview.text.9") }
+            else { amount = L10n.text(.usage,"presentation.overview.text.10") }
+        }
+
+        var bubbleLine: String {
+            let qualifier = isBalance ? L10n.text(.usage,"presentation.overview.text.8") : ""
+            return prefix + L10n.text(.usage,"presentation.overview.text.11") + qualifier + amount
+        }
+        var hoverLine: String { prefix + L10n.format(.usage,"quota.hover.credits",amount) }
+    }
+
+    static func hoverSummary(_ value: [String:Any], account: [String:Any]?) -> (heading: String, credits: String?) {
+        let buckets = buckets(in:value)
+        let info = subscription(bucketPlan(in:buckets),account:account)
+        let count = QuotaResetCards.count(in:value)
+        let balances = buckets.enumerated().compactMap { index,bucket in
+            CreditBalance(bucket,prefix:bucketPrefix(bucket,index:index,count:buckets.count))?.hoverLine
+        }
+        if [.api,.bedrock,.gcp].contains(info.management), count == nil, balances.isEmpty {
+            return (info.subscriptionHeading,nil)
+        }
+        let unavailable = L10n.text(.usage,"quotaResetCards.number.text.2")
+        let cards = count.map { L10n.format(.usage,"quota.hover.cardCount",String($0)) } ?? unavailable
+        var lines = [L10n.format(.usage,"quota.hover.cards",cards)]
+        lines += balances.isEmpty ? [L10n.format(.usage,"quota.hover.credits",unavailable)] : balances
+        return (info.subscriptionHeading,lines.joined(separator:"\n"))
+    }
+    static func overview(_ value: [String:Any], account: [String:Any]?, now: Date = Date()) -> QuotaOverview {
+        let buckets = buckets(in:value)
+        let bucketPlan = bucketPlan(in:buckets)
         let resolvedPlan = rawPlan(bucketPlan,account:account)
         let isFreeOrGo = ["free","free_workspace","go"].contains(resolvedPlan ?? "")
-        var result = QuotaOverview(plan:plan(bucketPlan,account:account),rows:[])
+        var result = subscription(bucketPlan,account:account)
         var creditNotes = [String]()
-        result.management = .forAccount(account,plan:result.plan)
         for (index,bucket) in buckets.enumerated() {
-            let name = string(bucket["limitName"]) ?? string(bucket["limitId"]) ?? L10n.format(.usage,"presentation.overview.text",String(describing:index+1))
-            let prefix = buckets.count > 1 ? name+" · " : ""
+            let prefix = bucketPrefix(bucket,index:index,count:buckets.count)
             let before = result.rows.count
             let bucketRawPlan = rawPlan(bucket["planType"],account:account) ?? resolvedPlan
             let monthlyOnly = ["free","free_workspace","go"].contains(bucketRawPlan ?? "")
@@ -201,20 +266,15 @@ enum QuotaPresentation {
                 let period = periodTitle(minutes:number(window["windowDurationMins"]),role:key,monthlyOnly:monthlyOnly)
                 let remaining = number(window["usedPercent"]).map {max(0,min(100,100-$0))}
                 let resetDate = number(window["resetsAt"]).map {Date(timeIntervalSince1970:$0)}
-                result.rows.append(QuotaRow(title:prefix+period,value:remaining.map {String(format:L10n.text(.usage,"presentation.overview.text.2"),$0)} ?? L10n.text(.usage,"presentation.overview.text.3"),detail:resetDate == nil ? L10n.text(.usage,"presentation.overview.text.4") : nil,remaining:remaining,resetsAt:resetDate))
+                result.rows.append(QuotaRow(title:prefix+period,value:remaining.map(remainingText) ?? L10n.text(.usage,"presentation.overview.text.3"),detail:resetDate == nil ? L10n.text(.usage,"presentation.overview.text.4") : nil,remaining:remaining,resetsAt:resetDate))
             }
             if let limit = bucket["individualLimit"] as? [String:Any] {
                 let remaining = number(limit["remainingPercent"]).map {max(0,min(100,$0))}
                 let amounts = [string(limit["used"]).map {L10n.text(.usage,"presentation.overview.text.5")+$0},string(limit["limit"]).map {L10n.text(.usage,"presentation.overview.text.6")+$0}].compactMap {$0}.joined(separator:" / ")
                 let resetDate = number(limit["resetsAt"]).map {Date(timeIntervalSince1970:$0)}
-                result.rows.append(QuotaRow(title:prefix+L10n.text(.usage,"presentation.overview.text.7"),value:remaining.map {String(format:L10n.text(.usage,"presentation.overview.text.2"),$0)} ?? L10n.text(.usage,"presentation.overview.text.3"),detail:amounts.isEmpty ? nil : amounts,remaining:remaining,resetsAt:resetDate))
+                result.rows.append(QuotaRow(title:prefix+L10n.text(.usage,"presentation.overview.text.7"),value:remaining.map(remainingText) ?? L10n.text(.usage,"presentation.overview.text.3"),detail:amounts.isEmpty ? nil : amounts,remaining:remaining,resetsAt:resetDate))
             }
-            if let credits = bucket["credits"] as? [String:Any] {
-                let unlimited = credits["unlimited"] as? Bool == true
-                let balance = string(credits["balance"])
-                let amount = unlimited ? L10n.text(.usage,"presentation.amount") : balance.map {L10n.text(.usage,"presentation.overview.text.8")+$0} ?? (credits["hasCredits"] as? Bool == false ? L10n.text(.usage,"presentation.overview.text.9") : L10n.text(.usage,"presentation.overview.text.10"))
-                creditNotes.append(prefix+L10n.text(.usage,"presentation.overview.text.11")+amount)
-            }
+            if let balance = CreditBalance(bucket,prefix:prefix) { creditNotes.append(balance.bubbleLine) }
             if result.rows.count == before,bucket["credits"] as? [String:Any] == nil {
                 result.rows.append(QuotaRow(title:prefix+L10n.text(.usage,"presentation.overview.text.12"),value:L10n.text(.usage,"presentation.overview.text.3"),detail:L10n.text(.usage,"presentation.overview.text.13"),remaining:nil))
             }

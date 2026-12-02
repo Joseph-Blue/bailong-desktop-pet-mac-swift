@@ -81,6 +81,12 @@
 "settingsWindow.animationEdgeCleanup.title" = "孤立杂点清理";
 "settingsWindow.animationEdgeCleanup.detail" = "清除与主体断开的微小低透明度杂点。";
 "settingsWindow.petShadow.title" = "轮廓阴影";
+"quota.poll.title" = "定时查询额度";
+"quota.poll.detail" = "按设定间隔在后台更新订阅额度。";
+"quota.interval.title" = "查询间隔";
+"quota.interval.condition" = "开启定时查询额度后可调节。";
+"quota.ring.title" = "常驻额度环";
+"quota.ring.detail" = "在桌宠旁显示剩余额度。悬停查看数值，点按打开额度详情。";
 "settingsWindow.quotaCacheEnabled.title" = "额度查询缓存";
 "settingsWindow.quotaCacheEnabled.detail" = "有效期内复用额度与供应商本机用量结果，可点击“立即刷新”获取最新数据。";
 "settingsWindow.quotaCacheSeconds.title" = "缓存时长";
@@ -533,7 +539,7 @@
 "search.add.text.100" = "额度查询";
 "search.add.text.101" = "额度查询缓存";
 "search.add.text.102" = "缓存时长";
-"search.add.text.103" = "画质与性能 性能 额度 ChatGPT 订阅 立即刷新 重置 倒计时 5小时 每周额度 缓存 有效期 秒 15 60 300 5分钟 刷新";
+"search.add.text.103" = "画质与性能 性能 额度 ChatGPT 订阅 定时 自动查询 常驻额度环 圆环 立即刷新 重置 倒计时 5小时 每周额度 缓存 有效期 秒 15 60 300 5分钟 刷新";
 "search.add.text.104" = "应用统计";
 "search.add.text.105" = "开启应用性能信息统计浮窗";
 "search.add.text.106" = "画质与性能 性能 CPU GPU FPS 运行内存 RAM Swap 性能监视器 统计浮窗 本段动画等帧次数 缺帧 最长等待时间 拷贝完整诊断 剪贴板";

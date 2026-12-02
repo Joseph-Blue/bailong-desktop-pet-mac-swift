@@ -6,11 +6,15 @@ struct QuotaResetCards {
     let availableCount: Int?
     let expirations: [Expiration]
 
+    static func count(in response: [String:Any]) -> Int? {
+        let summary = response["rateLimitResetCredits"] as? [String:Any]
+        guard let n = number(summary?["availableCount"]), n >= 0 else { return nil }
+        return Int(exactly:n)
+    }
+
     init(_ response: [String:Any]) {
         let summary = response["rateLimitResetCredits"] as? [String:Any]
-        if let n = Self.number(summary?["availableCount"]), n >= 0, n < Double(Int.max), n.rounded() == n {
-            availableCount = Int(n)
-        } else {availableCount = nil}
+        availableCount = Self.count(in:response)
         expirations = (summary?["credits"] as? [[String:Any]] ?? []).filter {$0["status"] as? String == "available"}.map { card in
             // 协议中显式 null 表示不限期；未返回此字段不作相同推断。
             if card["expiresAt"] is NSNull {return .unlimited}

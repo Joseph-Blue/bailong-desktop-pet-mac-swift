@@ -333,6 +333,7 @@ final class ChatController {
         }
     }
     func refresh() {
+        quotaCoordinator.configureMonitor()
         ui.refresh(allConversations,selected:selected,historyState:inputState(selected,kind:selected.kind),composerState:inputState(composerSelection,kind:composerKind))
         pet.refreshWorkspaceBars()
         if workspacePanel.visible {
@@ -572,6 +573,7 @@ final class ChatController {
         }
     }
     func receive(_ method: String, _ p: [String:Any]) {
+        if method == "account/updated" { quotaCoordinator.configureMonitor(identityChanged:true); return }
         guard let (c,t) = running, p["threadId"] as? String == c.threadID else{return}
         if let id = p["turnId"] as? String, let current = t.id, id != current {return}
         switch method {

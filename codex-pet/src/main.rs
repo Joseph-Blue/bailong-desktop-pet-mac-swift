@@ -2,6 +2,7 @@ mod bridge;
 mod external;
 mod mcp;
 mod model;
+mod quota;
 mod sidecar;
 
 use serde_json::{Value, json};
@@ -93,6 +94,7 @@ fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let r = match args.first().map(String::as_str) {
         Some("hub") => external::run(),
+        Some("quota") => quota::run(),
         Some("sidecar") if (2..=3).contains(&args.len()) => {
             sidecar::run(&args[1], args.get(2).map(String::as_str))
         }
@@ -100,7 +102,7 @@ fn main() {
         Some("hooks-config") => external::config(),
         Some("mcp") => mcp::run(),
         _ => Err(
-            "用法：codex-pet-core hub | sidecar <工作目录> [会话 ID] | hook | hooks-config | mcp"
+            "用法：codex-pet-core hub | sidecar <工作目录> [会话 ID] | hook | hooks-config | mcp | quota"
                 .into(),
         ),
     };

@@ -38,7 +38,7 @@ enum SettingsSection: Int, CaseIterable {
         case .advanced: return ["defaultWorkspace"]
         case .about: return []
         case .updates: return ["automaticallyCheckUpdates"]
-        case .developer: return ["showDiagnostics","diagnosticsPinned","preloadWholeAnimation","animationBufferFrames","animationQuality","animationFPSLimit","animationOpeningCache","bubbleMotion","animationSmoothTransition","animationEdgeCleanup","petShadow","quotaCacheEnabled","quotaCacheSeconds"]
+        case .developer: return ["showDiagnostics","diagnosticsPinned","preloadWholeAnimation","animationBufferFrames","animationQuality","animationFPSLimit","animationOpeningCache","bubbleMotion","animationSmoothTransition","animationEdgeCleanup","petShadow","quotaCacheEnabled","quotaCacheSeconds","quotaPolling","quotaPollMinutes","quotaRing"]
         }
     }
 }
@@ -135,6 +135,7 @@ final class PetPreferences {
         BubbleCloseButtonPosition.key:BubbleCloseButtonPosition.upperLeft.rawValue,
         "showDiagnostics":false,"diagnosticsPinned":true,"preloadWholeAnimation":false,"animationBufferFrames":12,"animationQuality":"512","animationFPSLimit":"full","animationOpeningCache":true,
         "animationSmoothTransition":true,"animationEdgeCleanup":true,"quotaCacheEnabled":false,"quotaCacheSeconds":60.0,
+        "quotaPolling":false,"quotaPollMinutes":1.0,"quotaRing":false,
         "rememberPosition":true,"preferredDisplay":"","autoFullscreen":true,BrowserSearchEngine.key:BrowserSearchEngine.defaultEngine.rawValue,
         ProjectSendChannel.key:ProjectSendChannel.core.rawValue,
         "ownerName":"","customAddress":"","petName":L10n.text(.settings,"identity.names.4"),
@@ -158,7 +159,7 @@ final class PetPreferences {
         "dragTiltIntensity":dragTiltIntensityRange,
         "taskReminderMinutes":1...30,"bubbleCardLimit":5...100,"recentTaskCount":1...20,
         "sideExposurePercent":40...85,"notchExposurePercent":40...85,"glassOpacity":0...1,"animationBufferFrames":6...240,"leisureInterval":5...180,"playbackSpeed":0.75...1.5,"interactionSeconds":0...60,"progressSeconds":0...60,"progressToastSeconds":1...10,
-        "resultSeconds":0...120,"quotaSeconds":0...120,"quotaCacheSeconds":15...300,"quietStart":0...1439,"quietEnd":0...1439,
+        "resultSeconds":0...120,"quotaSeconds":0...120,"quotaCacheSeconds":15...300,"quotaPollMinutes":1...60,"quietStart":0...1439,"quietEnd":0...1439,
         "petPercent":50...200,"bubblePercent":50...150,"bubbleAspectRatio":0.6...3,"messageFontSize":11...20
     ]
     static var glassAvailable: Bool {
@@ -452,7 +453,7 @@ final class PetPreferences {
         if key == "favorites", let list = value as? [String] {return list.allSatisfy {clipIDs.contains($0)}}
         if key == "accentRGB", let rgb = value as? [NSNumber] {return rgb.count == 3 && rgb.allSatisfy {CFGetTypeID($0) != CFBooleanGetTypeID() && (0...1).contains($0.doubleValue)}}
         if let range = ranges[key], let n = value as? NSNumber {
-            let integer = ["bubbleCardLimit","recentTaskCount","petPercent","bubblePercent","quietStart","quietEnd","animationBufferFrames","quotaCacheSeconds","dragTiltIntensity"].contains(key)
+            let integer = ["bubbleCardLimit","recentTaskCount","petPercent","bubblePercent","quietStart","quietEnd","animationBufferFrames","quotaCacheSeconds","quotaPollMinutes","dragTiltIntensity"].contains(key)
             return CFGetTypeID(n) != CFBooleanGetTypeID() && range.contains(n.doubleValue) && (!integer || n.doubleValue.rounded() == n.doubleValue)
         }
         if let b = baseline as? NSNumber, CFGetTypeID(b) == CFBooleanGetTypeID() {return (value as? NSNumber).map {CFGetTypeID($0) == CFBooleanGetTypeID()} ?? false}

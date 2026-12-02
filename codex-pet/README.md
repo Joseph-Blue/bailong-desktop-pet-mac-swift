@@ -36,6 +36,18 @@ Hook 审批支持 `allow`、`deny`、`host`。Sidecar 审批以卡片的 `allowe
 
 本机进程通过回环 TCP 连接，随机端口及每次启动生成的双向凭据放在当前用户的桌宠目录。Unix 使用 `~/.codex-pet` 的 0700 权限，Windows 使用 `%LOCALAPPDATA%\.codex-pet`。设置 `CODEX_PET_RUNTIME` 可让一组进程共用独立的用户私有目录。GUI 的决定经私有 stdin 送入核心，Hook 只接收自己的决定。请求内容与答案只保存在进程内。队列和 sidecar 会话的数据由 Codex 自己管理。
 
+## 额度监控
+
+每个前端按需启动一个 `codex-pet-core quota` 子进程。前端通过已有 Codex 连接取数，监控进程只保留当前范围的运行内存快照。前端更换工作区、账号或连接时递增 `scope`，丢弃旧范围回执。
+
+| 输入 | 行为 |
+| --- | --- |
+| `configure` | 传 `scope`、`intervalSeconds`（0 关闭定时，启用范围 60～3600）和 `refresh`。新范围清空旧快照，要求取数时输出 `refresh` 事件 |
+| `snapshot` | 传 `scope`、`fetchedAt`（Unix 秒）、`value`（额度 RPC 结果）和可选 `plan`、前端格式化的 `heading`、`creditSummary`。无额度接口的供应商传空结果与 `provider` 名称 |
+| `failure` | 传 `scope` 和 `message`，保留该范围上次成功读数及时间 |
+
+`quota` 事件含 `scope`、`windows`、`observedAt`、`stale`、`error`、`provider` 和本次快照的 `heading`、`creditSummary`。窗口按额度池 ID 和角色区分，提供百分数、周期分钟数、预计重置时刻、等待确认状态和低额度等级。定时刷新与预计重置同时到期只输出一次 `refresh`；关闭标准输入结束监控。
+
 ## 定向回归
 
 macOS / Linux 下，准备调试版核心后执行：
