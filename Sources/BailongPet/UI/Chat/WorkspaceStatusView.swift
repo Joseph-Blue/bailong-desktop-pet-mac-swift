@@ -90,7 +90,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
     private var repositories:[GitRepositoryState] {monitor?.repositories ?? []}
     private var repository:GitRepositoryState? {repositories.first {$0.root == selectedRoot} ?? repositories.first}
     private var snapshot:GitWorkspaceStatus? {repository?.status}
-    private var failure:String? {monitor?.failure ?? repository?.failure}
+    private var failure:WorkspaceReadFailure? {monitor?.failure ?? repository?.failure}
     private var overviewWidth:CGFloat?
     private var wrapsChanges: Bool {
         guard let width = overviewWidth, !git.isHidden, !changes.isHidden else { return false }
@@ -316,9 +316,9 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         }
         git.isHidden = snapshot == nil && failure == nil
         if failure != nil || snapshot == nil {
-            git.anchor.hoverHelp = nil
-            git.image = GitIcons.repository(.generic); git.title = L10n.text(.workspace,"status.presentStatus.title"); git.ink = StatusTextColor.orange
-            git.accessibility = failure ?? L10n.text(.workspace,"status.presentStatus.text"); return
+            git.anchor.hoverHelp = failure?.localizedDescription
+            git.image = GitIcons.repository(.generic); git.title = L10n.text(.workspace,failure?.permissionMessage == nil ? "status.presentStatus.title" : "workspace.access.short"); git.ink = StatusTextColor.orange
+            git.accessibility = failure?.localizedDescription ?? L10n.text(.workspace,"status.presentStatus.text"); return
         }
         guard let snapshot else {return}
         git.image = GitIcons.repository(snapshot.repositoryKind)
@@ -403,7 +403,7 @@ final class WorkspaceStatusView:NSView,NSPopoverDelegate {
         let loading = monitor?.loading == true || stashRequest != nil
         let preferences = PetPreferences.shared
         let content = GitWorkspaceDetails(directory:path,repositories:repositories,repository:repository,stashes:stashes,stashLoading:stashRequest != nil && stashes.isEmpty,
-            failure:failure ?? monitor?.observationFailure ?? stashFailure,loading:loading,style:preferences.gitStatusStyle,
+            failure:failure?.localizedDescription ?? monitor?.observationFailure ?? stashFailure,needsFolderAccess:failure?.permissionMessage != nil,loading:loading,style:preferences.gitStatusStyle,
             terms:preferences.gitTerminology,spaceStatuses:spaceStatuses)
         content.onResize = { [weak self, weak content] size in
             guard let self, let content, popover.contentViewController === content, popover.contentSize != size else { return }
@@ -475,6 +475,7 @@ private final class GitWorkspaceDetails: NSHostingController<AnyView> {
     private var terms:GitTerminology
     private var spaceStatuses:[HuggingFaceSpace:HuggingFaceSpace.Result]
     private var loading:Bool
+    private var needsFolderAccess:Bool
     var onResize: (CGSize) -> Void = { _ in }
     override var preferredContentSize: NSSize {
         didSet { if preferredContentSize != oldValue { onResize(preferredContentSize) } }
@@ -494,13 +495,14 @@ private final class GitWorkspaceDetails: NSHostingController<AnyView> {
     func update(from next: GitWorkspaceDetails) {
         repositories = next.repositories; repository = next.repository; failure = next.failure
         style = next.style; terms = next.terms; spaceStatuses = next.spaceStatuses
-        loading = next.loading; rows = next.rows
+        loading = next.loading; needsFolderAccess = next.needsFolderAccess; rows = next.rows
         render()
     }
-    init(directory:String,repositories:[GitRepositoryState],repository:GitRepositoryState?,stashes:[GitWorkspaceStatus.Stash],stashLoading:Bool,failure:String?,loading:Bool,
+    init(directory:String,repositories:[GitRepositoryState],repository:GitRepositoryState?,stashes:[GitWorkspaceStatus.Stash],stashLoading:Bool,failure:String?,needsFolderAccess:Bool,loading:Bool,
          style:GitStatusStyle,terms:GitTerminology,spaceStatuses:[HuggingFaceSpace:HuggingFaceSpace.Result]) {
         self.directory = directory; self.repositories = repositories; self.repository = repository; self.failure = failure; self.loading = loading
         self.style = style; self.terms = terms; self.spaceStatuses = spaceStatuses
+        self.needsFolderAccess = needsFolderAccess
         super.init(rootView:AnyView(EmptyView()))
         if let snapshot {
             if let operation = snapshot.operation {rows.append(.operation(operation.detailTitle(using:terms)))}
@@ -526,7 +528,7 @@ private final class GitWorkspaceDetails: NSHostingController<AnyView> {
     }
     private func render() {
         let page = WorkspaceSummaryView(repositories: repositories, selection: repository?.root, snapshot: snapshot,
-            failure: failure, loading: loading, style: style, terms: terms, spaceStatuses: spaceStatuses,
+            failure: failure, needsFolderAccess: needsFolderAccess, loading: loading, style: style, terms: terms, spaceStatuses: spaceStatuses,
             fileList: rows.isEmpty ? nil : WorkspaceFileList(items:rows.indices.map(item),width:Self.contentWidth,maximumHeight:300,
                 title:L10n.text(.workspace,"status.metadata.text.8"),onDiff:onDiff),
             select: { [weak self] in self?.onSelectRepository($0) }, retry: { [weak self] in self?.onRetry() })

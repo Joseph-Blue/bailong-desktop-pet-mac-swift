@@ -25,10 +25,12 @@ final class ProjectHooks: NSObject, ObservableObject, NSMenuItemValidation {
     let installer: URL
     @Published private(set) var status = "请选择要检查的项目"
     @Published private(set) var detail = ""
+    @Published private(set) var needsFolderAccess = false
     @Published private(set) var checkingHooks = false
     private var hookProject: URL?
     var canRecheck: Bool { !checkingHooks && hookProject != nil }
     var codexExecutable: (() throws -> URL)?
+    var folderAccessMessage: ((URL) -> String?)?
 
     init(binary: URL, installer: URL? = nil) {
         self.binary = binary
@@ -75,16 +77,18 @@ final class ProjectHooks: NSObject, ObservableObject, NSMenuItemValidation {
     func updateHooks(_ project: URL, install: Bool) {
         guard !checkingHooks else { return }
         checkingHooks = true
+        needsFolderAccess = false
         hookProject = project
         UserDefaults.standard.set(project, forKey: "CodexPetHookProject")
         status = project.lastPathComponent + (install ? " · 正在登记…" : " · 正在检查…")
         detail = project.path
-        let binary = self.binary, script = self.installer
+        let binary = self.binary, script = self.installer, folderAccessMessage = self.folderAccessMessage
         let cli = Result { try codexExecutable?() }
         DispatchQueue.global(qos: .userInitiated).async {
             func run(_ options: [String]) throws -> String {
                 let process = Process(), output = Pipe()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+                process.currentDirectoryURL = URL(fileURLWithPath: "/", isDirectory: true)
                 process.arguments = [script.path, project.path, "--binary", binary.path] + options
                 if let url = try cli.get() {
                     var env = ProcessInfo.processInfo.environment
@@ -104,15 +108,21 @@ final class ProjectHooks: NSObject, ObservableObject, NSMenuItemValidation {
                 return text
             }
             let result: String
+            var accessMessage: String?
             do {
                 if install { _ = try run([]) }
                 result = try run(["--check"])
-            } catch { result = error.localizedDescription }
-            let message = project.lastPathComponent + " · " + result
+            } catch {
+                result = error.localizedDescription
+                accessMessage = folderAccessMessage?(project)
+            }
+            let denied = accessMessage != nil
+            let message = project.lastPathComponent + " · " + (accessMessage ?? result)
             DispatchQueue.main.async {
                 self.checkingHooks = false
                 self.status = message
                 self.detail = project.path + "\n" + result
+                self.needsFolderAccess = denied
             }
         }
     }

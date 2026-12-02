@@ -245,7 +245,7 @@ struct GitWorkspaceStatus:Equatable {
 
 enum GitRepositoryState:Equatable {
     case ready(GitWorkspaceStatus)
-    case failed(root:String,message:String)
+    case failed(root:String,error:WorkspaceReadFailure)
 
     var root:String {
         switch self {
@@ -254,7 +254,7 @@ enum GitRepositoryState:Equatable {
         }
     }
     var status:GitWorkspaceStatus? {if case .ready(let status) = self {return status}; return nil}
-    var failure:String? {if case .failed(_,let message) = self {return message}; return nil}
+    var failure:WorkspaceReadFailure? {if case .failed(_,let error) = self {return error}; return nil}
     var name:String {(root as NSString).lastPathComponent}
     func summary(using terms:GitTerminology) -> String {
         switch self {
@@ -280,7 +280,9 @@ final class GitWorkspaceRequest {
                      limitMessage:String = "gitWorkspace.run.error.2",timeoutMessage:String = "gitWorkspace.run.error") throws -> (Int32,Data) {
         let task = Process(), pipe = Pipe()
         task.executableURL = URL(fileURLWithPath:"/usr/bin/git")
-        task.arguments = ["--no-optional-locks","-C",directory]+arguments
+        // 启动桌宠时所在的文稿目录可以与本次查询的仓库无关。
+        task.currentDirectoryURL = URL(fileURLWithPath:"/",isDirectory:true)
+        task.arguments = ["--no-optional-locks","-C",URL(fileURLWithPath:directory,isDirectory:true).path]+arguments
         var environment = ProcessInfo.processInfo.environment
         environment["LC_ALL"] = "C"; environment["GIT_TERMINAL_PROMPT"] = "0"
         environment["GIT_NO_LAZY_FETCH"] = "1"
@@ -407,7 +409,7 @@ final class GitWorkspaceRequest {
         return try roots.sorted().map {root in
             do {return .ready(try readRepository(directory:root))}
             catch is CancellationError {throw CancellationError()}
-            catch {return .failed(root:root,message:error.localizedDescription)}
+            catch {return .failed(root:root,error:WorkspaceReadFailure(error,directory:root))}
         }
     }
 
@@ -533,9 +535,12 @@ final class GitWorkspaceRequest {
         }
         return .init("rebase",detailKey:"gitWorkspace.rebaseStep.text.11")
     }
-    func start(directory:String,completion:@escaping (Result<[GitRepositoryState],Error>) -> Void) {
+    func start(directory:String,completion:@escaping (Result<[GitRepositoryState],WorkspaceReadFailure>) -> Void) {
         DispatchQueue.global(qos:.utility).async { [self] in
-            let result = Result {try readRepositories(directory:directory)}
+            let result: Result<[GitRepositoryState],WorkspaceReadFailure>
+            do { result = .success(try readRepositories(directory:directory)) }
+            catch is CancellationError { return }
+            catch { result = .failure(WorkspaceReadFailure(error,directory:directory)) }
             DispatchQueue.main.async {completion(result)}
         }
     }

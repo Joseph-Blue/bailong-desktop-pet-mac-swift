@@ -17,7 +17,7 @@ final class GitWorkspaceMonitor {
     private var pending:DispatchWorkItem?, request:GitWorkspaceRequest?
     private var refreshAgain = false
     private(set) var repositories = [GitRepositoryState]()
-    private(set) var failure:String?, observationFailure:String?
+    private(set) var failure:WorkspaceReadFailure?, observationFailure:String?
     private(set) var hasBaseline = false
     private var spaceRefresh:DispatchWorkItem?
     private var spaceRequests = [HuggingFaceSpace:(token:UUID,task:URLSessionDataTask)]()
@@ -65,7 +65,7 @@ final class GitWorkspaceMonitor {
                     try self.observation.update(paths:value.flatMap {$0.status?.observationPaths ?? [$0.root]})
                     self.observationFailure = nil
                 } catch {self.observationFailure = error.localizedDescription}
-            case .failure(let error):self.failure = error.localizedDescription
+            case .failure(let error):self.failure = error
             }
             let changed = !hadBaseline || old != self.repositories || oldFailure != self.failure || oldObservation != self.observationFailure
             for listener in self.listeners.values {listener.gitChanged(changed,meaningful)}

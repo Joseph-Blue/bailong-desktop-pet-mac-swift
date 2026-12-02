@@ -180,7 +180,7 @@ final class WorkspaceDiffPopover:NSViewController,NSPopoverDelegate,NSTextViewDe
         let repository = monitor.repositories.first {$0.root == directory?.path}
         if let failure = monitor.failure ?? repository?.failure {
             request?.cancel(); request = nil
-            showMessage(failure)
+            showMessage(failure.localizedDescription)
             return
         }
         setGitRows(repository?.status)

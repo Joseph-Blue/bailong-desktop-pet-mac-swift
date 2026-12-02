@@ -9,6 +9,7 @@ struct QuotaRingPresentation {
         let percent: Double?
         let resetsAt: Date?
         let pendingReset: Bool
+        let monthly: Bool
         let individual: Bool
         let minutes: Double?
         let severity: String
@@ -17,11 +18,12 @@ struct QuotaRingPresentation {
             guard let pool = value["pool"] as? String, let role = value["role"] as? String else { return nil }
             self.pool = pool
             individual = role == "individualLimit"
+            monthly = value["monthly"] as? Bool == true
             minutes = value["minutes"] as? Double
             severity = value["severity"] as? String ?? "unknown"
             name = value["name"] as? String ?? pool
             title = individual ? L10n.text(.usage,"presentation.overview.text.7") : QuotaPresentation.periodTitle(
-                minutes:minutes, role:role, monthlyOnly:value["monthly"] as? Bool == true)
+                minutes:minutes, role:role, monthlyOnly:monthly)
             percent = value["remaining"] as? Double
             resetsAt = (value["resetsAt"] as? Double).map(Date.init(timeIntervalSince1970:))
             pendingReset = value["awaitingReset"] as? Bool == true
@@ -29,12 +31,14 @@ struct QuotaRingPresentation {
 
         func detail(at now: Date) -> String {
             let remaining = percent.map(QuotaPresentation.remainingText) ?? L10n.text(.usage,"presentation.overview.text.3")
-            let reset: String
+            let reset: String?
             if let resetsAt {
                 reset = pendingReset || resetsAt <= now ? L10n.text(.usage,"quota.hover.awaitingReset")
                     : L10n.format(.usage,"quota.hover.countdown",QuotaPresentation.countdown(until:resetsAt,now:now))
-            } else { reset = L10n.text(.usage,"presentation.overview.text.4") }
-            return title + remaining + "\n" + reset
+            } else {
+                reset = QuotaPresentation.missingResetDetail(minutes:monthly || individual ? nil : minutes,remaining:percent)
+            }
+            return [title + remaining, reset].compactMap { $0 }.joined(separator:"\n")
         }
 
         var centerDigits: String? {

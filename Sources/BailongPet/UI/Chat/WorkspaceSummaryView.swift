@@ -2,7 +2,7 @@ import SwiftUI
 
 struct WorkspaceSummaryView: View {
     let repositories: [GitRepositoryState], selection: String?, snapshot: GitWorkspaceStatus?
-    let failure: String?, loading: Bool, style: GitStatusStyle, terms: GitTerminology
+    let failure: String?, needsFolderAccess: Bool, loading: Bool, style: GitStatusStyle, terms: GitTerminology
     let spaceStatuses: [HuggingFaceSpace:HuggingFaceSpace.Result]
     let fileList: WorkspaceFileList?
     let select: (String) -> Void, retry: () -> Void
@@ -32,6 +32,7 @@ struct WorkspaceSummaryView: View {
                 let title = snapshot?.title ?? terms.text("status.heading.2")
                 Text(title).font(Font(headingFont)).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+                if needsFolderAccess { FolderPermissionSettingsButton() }
                 if failure != nil {
                     Button(L10n.text(.workspace, loading ? "status.setLoading.heading" : "status.setLoading.heading.2"), action: retry).disabled(loading)
                         .fixedSize()

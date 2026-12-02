@@ -11,12 +11,21 @@ struct PetCoreSettingsView: View {
     @StateObject private var hooks: ProjectHooks = {
         let hooks = ProjectHooks(binary: PetCoreSessions.binary, installer: PetCoreSessions.installer)
         hooks.codexExecutable = CodexConnection.executable
+        hooks.folderAccessMessage = WorkspaceReadFailure.permissionMessage(for:)
         return hooks
     }()
     var body: some View {
         SettingsField(title:"核心连接",detail:monitor.status) {
             Button("重新连接") {monitor.retry()}
         }
-        ProjectHooksView(hooks: hooks).onAppear { hooks.restore() }
+        VStack(alignment: .leading) {
+            ProjectHooksView(hooks: hooks)
+            if hooks.needsFolderAccess {
+                HStack {
+                    FolderPermissionSettingsButton()
+                    Button(L10n.text(.settings,"systemPermissions.unavailable.2"), action: hooks.recheckHooks)
+                }
+            }
+        }.onAppear { hooks.restore() }
     }
 }

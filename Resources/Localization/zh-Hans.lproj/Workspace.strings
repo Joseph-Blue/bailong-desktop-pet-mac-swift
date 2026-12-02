@@ -96,6 +96,12 @@
 /* 参数 %1$@ = task.terminationStatus */
 "gitWorkspace.run.error.3" = "Git 查询失败（%1$@）。";
 "gitWorkspace.read.error" = "工作区目录不存在或无法访问。";
+"workspace.access.short" = "需要文件夹权限";
+"workspace.access.denied" = "无法读取“%@”中的工作区。请在“文件与文件夹”中允许访问后重试。";
+"workspace.access.documents" = "文稿";
+"workspace.access.desktop" = "桌面";
+"workspace.access.downloads" = "下载";
+"workspace.access.settings" = "打开权限设置…";
 "gitWorkspace.rebaseStep.text" = "应用补丁中";
 "gitWorkspace.rebaseStep.text.2" = "合并中";
 "gitWorkspace.rebaseStep.text.4" = "拣选提交 (Cherry-pick) 进行中";

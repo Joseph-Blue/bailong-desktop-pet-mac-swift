@@ -37,6 +37,12 @@ enum SystemPermissionSettings {
     }
 }
 
+struct FolderPermissionSettingsButton: View {
+    var body: some View {
+        Button(L10n.text(.workspace,"workspace.access.settings")) { SystemPermissionSettings.open("Privacy_FilesAndFolders") }
+    }
+}
+
 // 状态查询不请求授权；只有明确点击按钮才触发系统授权。
 struct FinderPermissionView: View {
     let window: NSWindow

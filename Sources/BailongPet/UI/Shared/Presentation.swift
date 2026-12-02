@@ -167,6 +167,10 @@ enum QuotaPresentation {
         else { amount = percent.formatted(.number.precision(.fractionLength(0...1))) }
         return L10n.format(.usage,"presentation.overview.text.2",amount)
     }
+    static func missingResetDetail(minutes: Double?, remaining: Double?) -> String? {
+        if minutes == 300 && remaining == 100 { return nil }
+        return L10n.text(.usage,"presentation.overview.text.4")
+    }
     static func periodTitle(minutes: Double?, role: String, monthlyOnly: Bool) -> String {
         if monthlyOnly {return L10n.text(.usage,"presentation.periodTitle.text")}
         guard let minutes, minutes > 0 else {return role == "primary" ? L10n.text(.usage,"presentation.periodTitle.text.2") : L10n.text(.usage,"presentation.periodTitle.text.3")}
@@ -263,10 +267,12 @@ enum QuotaPresentation {
                 selectedWindows = allWindows
             }
             for (key,window) in selectedWindows {
-                let period = periodTitle(minutes:number(window["windowDurationMins"]),role:key,monthlyOnly:monthlyOnly)
+                let minutes = number(window["windowDurationMins"])
+                let period = periodTitle(minutes:minutes,role:key,monthlyOnly:monthlyOnly)
                 let remaining = number(window["usedPercent"]).map {max(0,min(100,100-$0))}
                 let resetDate = number(window["resetsAt"]).map {Date(timeIntervalSince1970:$0)}
-                result.rows.append(QuotaRow(title:prefix+period,value:remaining.map(remainingText) ?? L10n.text(.usage,"presentation.overview.text.3"),detail:resetDate == nil ? L10n.text(.usage,"presentation.overview.text.4") : nil,remaining:remaining,resetsAt:resetDate))
+                let detail = resetDate == nil ? missingResetDetail(minutes:monthlyOnly ? nil : minutes,remaining:remaining) : nil
+                result.rows.append(QuotaRow(title:prefix+period,value:remaining.map(remainingText) ?? L10n.text(.usage,"presentation.overview.text.3"),detail:detail,remaining:remaining,resetsAt:resetDate))
             }
             if let limit = bucket["individualLimit"] as? [String:Any] {
                 let remaining = number(limit["remainingPercent"]).map {max(0,min(100,$0))}
