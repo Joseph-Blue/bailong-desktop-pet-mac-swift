@@ -1,10 +1,10 @@
-# 白龙桌宠Swift · SwiftUI 与 Rust 核心
+# 白龙桌宠Swift · 试验分支（SwiftUI + AppKit 与 Rust 核心）
 
-本分支（`joseph/swiftui-rewrite`）用 SwiftUI 显示桌宠界面，用 Rust 核心连接 Codex 项目会话。开发版本见 [VERSION](VERSION)。
+本分支（`joseph/exp-prototype`，原 `joseph/swiftui-rewrite`）是白龙桌宠Swift 的试验分支：界面采用 SwiftUI + AppKit（角色动画由 AppKit `CALayer` 直接呈现），后端集成 `codex-pet/` 的 Rust 核心（`codex-pet-core`）连接 Codex 项目会话，积累的原型与设计经验亦供姊妹项目 Geminya 桌宠参考。开发版本见 [VERSION](VERSION)。
 
 普通用户请跳转 [main 主分支](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/tree/main) 以下载最新的正式版应用。
 
-本项目基于 [jingh12312-rgb（風-隐）的 GPT白龙娘动态桌宠](https://github.com/jingh12312-rgb/bailong-desktop-pet)（参考基线 `v0.5.1 / b102e73`），使用 Swift + AppKit 原生重写并独立维护。角色动画采用透明 HEVC（HEVC with Alpha）与 AVFoundation 解码，由 CPU／vImage 完成线性光缩放与色彩转换；界面由 SwiftUI 和 AppKit 组成。
+本项目基于 [jingh12312-rgb（風-隐）的 GPT白龙娘动态桌宠](https://github.com/jingh12312-rgb/bailong-desktop-pet)（参考基线 `v0.5.1 / b102e73`），使用 Swift 原生重写并独立维护。界面由 SwiftUI、AppKit 非激活面板与 TextKit 正文／输入组成；角色动画采用透明 HEVC（HEVC with Alpha）与 AVFoundation 解码，经 CPU／vImage 与页对齐 Mach VM 缓冲池完成线性光缩放及色彩转换后，由 AppKit `CALayer` 直接呈现；构建时随包编译 `codex-pet-core` Rust 核心。
 
 本项目作者：**Joseph Blue（约瑟Blue）**。
 
@@ -27,28 +27,28 @@
 
 | 方向 | 核心实现 | 详细规范 |
 | --- | --- | --- |
-| 动画与吸边 | `CALayer` 直接呈现透明 HEVC 帧；默认 512×512、满帧、12 帧缓冲与 24 MiB 开头缓存，支持平滑过渡、杂点清理、左右边缘与刘海吸边。 | [动画与吸边](docs/来源与架构.md#current-animation) |
-| 会话与进展 | 内置人设对话（`codex app-server`）与项目会话（Rust 核心、Hook 与只读历史）通道隔离；2 秒气泡首行与任务概览共用进展标题和图标，第二行仅显示新增细节，相同内容不重复弹出，重连提示除外。 | [会话与任务](docs/来源与架构.md#current-tasks) |
-| 气泡与窗口 | `NSGlassEffectView.contentView` 承载正文并补充非激活细微亮边；非激活面板保持前台应用输入焦点，支持卡片翻阅、审批问卷与输入窗四向避让。 | [气泡与显示](docs/来源与架构.md#current-bubble)、[输入与窗口](docs/来源与架构.md#current-windows) |
-| 历史与数据 | SQLite（schema 3）按需加载正文，提供每页 20 轮分页、全文搜索与关闭记录时的快照冻结；窗口关闭即释放排版缓存，各入口独立保留输入草稿。 | [历史与数据](docs/来源与架构.md#current-history) |
-| 额度与用量 | 按订阅档位展示 30 天额度或 5 小时／周额度、重置倒计时与重置卡；共用 `TokenDisclosureControl` 展开本轮及本机今日 Token 明细，支持可选运行内存 (RAM) 缓存与立即刷新。 | [额度与用量](docs/来源与架构.md#current-usage) |
-| 文件与工作区 | `FSEvents` 监听当前仓库变更，实时展示 Git 分支／状态与本轮 `fileChange` 增删统计；气泡内置任务信息栏（默认开启）与独立常驻「工作区状态条」（默认关闭）各自独立控制。 | [文件与产物](docs/来源与架构.md#current-files) |
-| 设置与外观 | 支持自定义称呼变量、台词试播、字号比例与强调色；前景文字按背景对比度动态适配明暗，配备无副作用的静态设置搜索索引与 JSON 导入导出。 | [设置与个性](docs/来源与架构.md#current-settings) |
+| 动画与吸边 | AppKit `CALayer` 直接呈现透明 HEVC 帧，帧像素与转换工作区使用页对齐 Mach VM 池化与零拷贝 Alpha 命中；默认 512×512、满帧、12 帧缓冲与 24 MiB 开头缓存，支持平滑过渡、杂点清理、拖拽物理、左右边缘与刘海吸边，隐藏时释放空闲缓冲页。 | [动画与吸边](docs/来源与架构.md#current-animation) |
+| 会话与进展 | 内置人设对话（`codex app-server`）、独立项目会话（`codex-pet-core sidecar`）与外部项目会话（Rust 核心、项目 Hook 与只读历史）通道隔离；外部已结束轮次按指纹跳过正文重读，2 秒短进展气泡按需创建并与任务概览共用进展标题和图标。 | [会话与任务](docs/来源与架构.md#current-tasks) |
+| 气泡与窗口 | SwiftUI 内容配合 `NSGlassEffectView.contentView` 非激活面板呈现，保留细微亮边与焦点不抢占，支持卡片翻阅、审批问卷、输入窗四向避让、Markdown 表格与离线 LaTeX 公式（按需创建并在空闲 30 秒后回收 `JSContext`）；临时输入窗首次显示时按需创建，隐藏期间跳过预览排版。 | [气泡与显示](docs/来源与架构.md#current-bubble)、[输入与窗口](docs/来源与架构.md#current-windows) |
+| 历史与数据 | SQLite（schema 3）按需加载正文，历史页首次打开时创建并按视口复用轮次操作栏；提供每页 20 轮分页、全文搜索与关闭记录时的快照冻结，关闭窗口即释放正文与排版缓存，各入口独立保留输入草稿。 | [历史与数据](docs/来源与架构.md#current-history) |
+| 额度与用量 | 按订阅档位展示 30 天额度或 5 小时／周额度、重置倒计时与重置卡，支持 Rust `quota` 后台定时查询、龙角旁常驻额度环与第三方 API 供应商识别；共用 `DisclosureControl`／`TokenUsageView` 展开本轮及本机今日 Token 明细，支持可选运行内存 (RAM) 缓存与立即刷新。 | [额度与用量](docs/来源与架构.md#current-usage) |
+| 文件与工作区 | `FSEvents` 监听当前仓库变更，支持多仓与子模块状态、独立推送目标、Hugging Face Space 状态、Git 操作进展与统一／并排文件 Diff 浮窗；气泡内置任务信息栏（默认开启）与独立常驻「工作区状态条」（默认关闭）各自独立控制。 | [文件与产物](docs/来源与架构.md#current-files) |
+| 设置与外观 | SwiftUI `NavigationSplitView` 九页设置按需创建，关闭即卸载宿主视图、搜索索引与预览并清理观察引用；支持自定义称呼变量、台词试播、字号比例、强调色及基于实际背景的前景对比度适配，配备无副作用的静态搜索索引与 JSON 导入导出。 | [设置与个性](docs/来源与架构.md#current-settings) |
 | 系统集成 | 支持指定显示器或随拖动跨屏、登录自启、随 Codex 桌面端启动、默认工作区管理与 GitHub 正式版更新检查。 | [构建与集成](docs/来源与架构.md#current-build) |
 
 默认构建 Apple Silicon（`arm64`），最低支持 macOS 14 Sonoma。界面布局和动画性能以 13 英寸 M1 MacBook Air 为最低工程标准。
 
 ## 分支与发布规则
 
-- `main` 仅存放正式版代码与面向普通用户的说明；`joseph/dev` 维护开发代码、完整变更记录、架构规范与待办清单。跨分支同步按需挑选提交，不自动合并或直接覆盖主线文档。
-- 开发分支不打应用版本标签，也不发布可执行程序 Release。开发期素材通过独立的 `dev-assets-*` Pre-release（标记为非 Latest）分发。
+- `main` 仅存放正式版代码与面向普通用户的说明；`joseph/dev` 为开发主线，维护开发代码、完整变更记录、架构规范与待办清单；`joseph/exp-prototype` 为试验分支，`joseph/codex-pet-core` 保留独立 Rust 核心开发线。各分支跨分支同步按需挑选提交，不自动合并或直接覆盖文档。
+- Codex 桌面端 IPC 恢复前，白龙暂停发布应用 Release（维护者可提前调整）。开发与试验分支不打应用版本标签，开发期素材通过独立的 `dev-assets-*` Pre-release（标记为非 Latest）分发。
 - 应用内更新检查请求 GitHub `releases/latest` 正式接口，自动过滤草稿、预发布及带 `-dev`／`-rc` 后缀的版本，仅提示正式版更新并打开下载页面，不自动下载或替换应用。
 
 详见 [开发分支维护](docs/开发分支.md)。
 
 ## 获取素材与构建
 
-首次构建需准备 Apple Command Line Tools 与开发素材包 **[bailong-dev-assets-2026-11-10.zip](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/releases/tag/dev-assets-2026-11-10)**。目录结构与制作工具见 [开发资源获取](docs/开发资源获取.md)。
+首次构建需准备 Apple Command Line Tools（或 Xcode）、Rust 1.89 或更高版本（含 Cargo），以及开发素材包 **[bailong-dev-assets-2026-11-10.zip](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/releases/tag/dev-assets-2026-11-10)**。目录结构与制作工具见 [开发资源获取](docs/开发资源获取.md)。
 
 双击 `build.command` 可在终端交互完成环境检查、素材下载与打包；也可通过命令行直接执行：
 
@@ -79,8 +79,8 @@
 
 ## 源码结构与文档导航
 
-- **协作与架构**：[AGENTS.md](AGENTS.md)（开发协作规则） · [来源与架构](docs/来源与架构.md)（源码入口、现行行为与历史演进） · [维护 Skill](skills/bailong-macos-port/SKILL.md)
-- **进度与记录**：[TODO](todo.md)（待办与验收清单） · [CHANGELOG](CHANGELOG.md)（完整开发变更） · [开发变更索引](docs/开发变更索引.md)
+- **协作与架构**：[AGENTS.md](AGENTS.md)（开发协作规则） · [来源与架构](docs/来源与架构.md)（源码入口、现行行为与历史演进） · [核心协议](codex-pet/README.md) · [维护 Skill](skills/bailong-macos-port/SKILL.md)
+- **进度与记录**：[TODO](todo.md)（待办与验收清单） · [CHANGELOG](CHANGELOG.md)（完整开发变更） · [开发变更索引](docs/开发变更索引.md) · [SwiftUI 运行内存与同步优化报告](docs/SwiftUI运行内存与同步优化报告.md)
 
 ## 致谢与问题反馈
 

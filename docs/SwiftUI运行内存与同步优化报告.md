@@ -1,7 +1,7 @@
 # SwiftUI 运行内存与同步优化报告
 
 - 日期：2026-12-03
-- 分支：`joseph/swiftui-rewrite`
+- 分支：`joseph/exp-prototype`（采样与提交时原名 `joseph/swiftui-rewrite`）
 - 版本与基线：`0.9.0-dev12`（基于 `7e6339cc`，本轮优化标记 `agy优化#1`）
 - 实测机型：16 英寸 MacBook Pro（18 核 M5 Pro，64 GiB，macOS 27.2.1 `26B131`，2× Retina），构建档位 `arm64` 优化档（`-O -whole-module-optimization`，macOS 27.2 SDK `full` 档，部署目标 `macOS 14.0`）
 

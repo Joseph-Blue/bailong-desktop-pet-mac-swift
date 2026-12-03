@@ -1,6 +1,6 @@
 # 开发变更记录
 
-本文件记录 `joseph/dev` 的开发迭代。提交与历史快照见 [开发变更索引](docs/开发变更索引.md)，正式版说明见 [`main` 分支变更记录](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/blob/main/CHANGELOG.md)。
+本文件记录开发主线（`joseph/dev`）与试验分支（`joseph/exp-prototype`）的开发迭代。提交与历史快照见 [开发变更索引](docs/开发变更索引.md)，正式版说明见 [`main` 分支变更记录](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/blob/main/CHANGELOG.md)。
 
 ## [0.9.0-dev12] — 2026-12-03
 

@@ -4,9 +4,9 @@
 
 ## 项目与分支
 
-- `joseph/swiftui-rewrite` 在原生桌宠中使用 `codex-pet/` 的 Rust 会话核心；`joseph/codex-pet-core` 保留独立核心开发线。此分支的应用入口为根目录 `build.command`。
+- `joseph/exp-prototype` 是白龙的试验分支，界面采用 SwiftUI + AppKit（角色动画由 AppKit `CALayer` 直接呈现），后端集成 `codex-pet/` 的 Rust 会话与额度核心（`codex-pet-core`）；`joseph/codex-pet-core` 保留独立核心开发线。此分支的应用入口为根目录 `build.command`。
 
-- 本工程为 Swift + AppKit 原生实现，公开仓库为 `Joseph-Blue/bailong-desktop-pet-mac-swift`。开发版本以根目录 [VERSION](VERSION) 为唯一来源，正式版信息见 [README](README.md)。
+- 公开仓库为 `Joseph-Blue/bailong-desktop-pet-mac-swift`（开发主线 `joseph/dev` 为 Swift + AppKit 原生实现）。开发版本以根目录 [VERSION](VERSION) 为唯一来源，分支概况与构建入口见 [README](README.md)。
 - 开发分支为 `joseph/dev`（跟踪 `origin/joseph/dev`）；`main` 保留正式版源码与用户文档，不自动合并、变基或覆盖。
 - 相邻 Python 工程 `../bailong-desktop-pet`（基线 `v0.5.1 / b102e73`）仅作行为对照：按需只读对应函数，不整仓复制、不修改参考仓库、不运行 Windows 可执行文件。
 - 不派发子 agent；保留工作区已有改动，未经用户批准不回滚提交。
@@ -39,17 +39,17 @@
 ## 架构与数据边界
 
 - 新功能与修复可以在任务范围内直接替换或删除已失效的内部实现。只有仍受支持的用户行为、数据格式、协议或运行环境需要旧路径时，才保留该路径。
-- 保持单 Swift target；源码按 `App`、`Pet`、`Conversation`、`Codex`、`UI`、`Settings`、`Infrastructure` 组织，由 `scripts/swift-sources.sh` 递归收集。按职责复用已有组件，不引入通用消息总线、插件框架或纯转发层，不按行数机械拆分文件。
+- 保持单 Swift target；源码按 `App`、`Pet`、`Conversation`、`Codex`、`UI`、`Settings`、`Infrastructure` 组织，由 `scripts/swift-sources.sh` 递归收集；构建时一并编译打包 `codex-pet/` 的 Rust 核心 `codex-pet-core` 与项目 Hook 脚本。按职责复用已有组件，不引入通用消息总线、插件框架或纯转发层，不按行数机械拆分文件。
 - 内置人设会话与外部 Codex 会话的连接、模型配置、发送通道、审批及生命周期相互独立，显示层可共用。异步回执须核对原会话、轮次、请求及窗口身份，防止串改后续切换的目标。
 - 仅协议真实返回 `completed` 视为轮次成功，不以用户输入、会话标题或占位文本回填助手回复；保留真实停止、审批默认拒绝、历史保护与子进程回收。
-- 外部会话默认只读观察；仅用户主动提交问题答复、轮次回复或执行中插话时，才经对应桌面通道提交。新版空闲会话回复经桌面队列提交，旧版使用桌面 IPC。后台读取不激活窗口。桌宠不直接写 Codex 数据库、不抢占 writer、不自动接管或自动重发。
+- 外部会话默认只读观察；仅用户主动提交问题答复、轮次回复或执行中插话时，才经对应通道提交。默认经 Rust 核心使用桌面队列与项目 Hook（`PostToolUse`/`Stop`），另支持原生桌面队列、旧版桌面 IPC 及手动辅助功能；独立项目会话由 `codex-pet-core sidecar` 托管独立 `app-server`。后台读取不激活窗口。桌宠不直接写 Codex 数据库、不抢占 writer、不自动接管或自动重发。
 - 不读取登录凭证、Keychain 或 `auth.json`，不修改全局 Codex 配置，不为查询额度新增登录流程。任务进展仅提取公开推理摘要与结构化工具字段，不展示原始推理正文、工具标准输出或敏感问答内容。
 - 关闭历史记录后冻结磁盘快照，重新开启不补录关闭期间内容；写入失败时暂停自动保存，数据损坏或迁移失败时保留原文件并进入只读模式，不以空库覆盖。数据迁移保留原件，默认目录为 `~/Library/Application Support/BailongPetAppKit`。
 - 不引入无界缓存、全库补录或高频轮询；历史正文按需加载、增量排版，关闭窗口时释放关联缓存与计时器。P0 动画切换与运行内存 (RAM) 待办须经真实使用与目标机型验证后方可关闭。
 
 ## 原生界面与交互
 
-- 开发主线的窗口、菜单、设置、历史、审批与动画视图采用原生 AppKit 实现。`joseph/swiftui-rewrite` 实验分支采用 SwiftUI 页面、控件、弹窗内容与动画画布。系统窗口焦点、原生菜单、文本系统、玻璃材质、动画解码和压力事件保留对应桥接。界面设计遵循 `macos-golden-gate-design`，保留系统分栏、贯穿侧栏与工具栏，不套整页装饰卡片或自绘菜单。
+- 开发主线的窗口、菜单、设置、历史、审批与动画视图采用原生 AppKit 实现。`joseph/exp-prototype` 试验分支采用 SwiftUI 页面、控件与弹窗内容，角色动画仍由 AppKit `CALayer` 直接显示解码帧。系统窗口焦点、原生菜单、TextKit 文本系统、玻璃材质、动画解码和压力事件保留对应 AppKit 桥接。界面设计遵循 `macos-golden-gate-design`，保留系统分栏、贯穿侧栏与工具栏，不套整页装饰卡片或自绘菜单。
 - 优先修改共用组件与实际调用方，保持气泡布局、正文滚动、卡片管理、倒计时、输入框、进展动效和复制反馈职责清晰；跨视图 Auto Layout 约束须在建立共同父视图后激活。
 - 气泡、临时输入与工作区状态条采用非激活面板（`.nonactivatingPanel`），点击或后台刷新不抢夺前台焦点、不恢复最小化窗口、不重建已关闭窗口；仅在用户显式打开或召回时聚焦目标窗口。
 - 带尖角并指向锚点的气球显示在普通窗口和浮动窗口上方。
@@ -64,7 +64,7 @@
 - 角色动画采用透明 HEVC（HEVC with Alpha）与 AVFoundation 解码，缩放及颜色空间转换由 CPU／vImage 完成；PNG 修复素材经系统工具链编码接入，运行与构建均不依赖 FFmpeg（FFmpeg 对照实验处于暂缓状态）。
 - 切换动作时旧流持续供帧，待目标动作满足起播缓冲且请求代次仍有效后再交接画面；落地动作等待下一段期间保持末帧。每次仅准备当前目标动作，不预热整套素材库；素材选帧计时器与几何位移 `displayLink` 独立运行。
 - 默认构建 Apple Silicon（`arm64`），Intel（`x86_64`）构建须经当次明确授权。最低支持 macOS 14 Sonoma，以 13 英寸 M1 MacBook Air 的屏幕空间、动画流畅度和运行内存 (RAM) 预算为最低工程标准。
-- 主程序与跟随启动 helper 保持相同架构、SDK 与构建档位，共用脚本预检查环境与运行素材。缺失工具或素材时先说明官方／原作来源及网络代理事项，按既有 Y/N 交互或手动命令处理，不额外计算散列校验。
+- 主程序、Rust 核心（`codex-pet-core`）与跟随启动 helper 保持相同目标架构与部署目标，主程序与 helper 共用同一 SDK 与构建档位，共用脚本预检查环境与运行素材。缺失工具或素材时先说明官方／原作来源及网络代理事项，按既有 Y/N 交互或手动命令处理，不额外计算散列校验。
 - 开发分支不创建程序 Release 或应用版本标签；开发素材包经授权后通过独立 `dev-assets-*` 标签发布 Pre-release（显式取消 Latest），与应用程序包严格区分。
 - 更新检查仅读取公开仓库最新正式 Release，复用系统网络与代理配置，只提示新版并打开下载页，不自动下载或替换应用。登录启动与随 Codex 启动仅维护用户已开启项，尊重系统权限变更，不自动注册或监听命令行 `codex` 进程。
 

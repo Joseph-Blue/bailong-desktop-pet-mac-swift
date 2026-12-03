@@ -61,7 +61,7 @@ python3 tests/routes.py -v
 
 同轮插话可用 Python 3.14 和 `websockets` 16 运行 `python3 tests/steer_delivery.py --cli /路径/codex --trials 10`。每次试验新建临时环境，分别走桌宠 sidecar 和同一个 app-server 的两个客户端；本地 Responses 测试服务核对下一次请求中的用户文本，原连接验证同轮中断。
 
-在 SwiftUI 分支的 Mac 上运行 `tests/run-swiftui.command` 可验证实际桌宠临时输入、历史入队、跨会话草稿、气泡问卷、独立会话恢复和停止。运行这个测试需要准备主应用的本地资源。
+在 `joseph/exp-prototype` 试验分支的 Mac 上运行 `tests/run-swiftui.command` 可验证实际桌宠临时输入、历史入队、跨会话草稿、气泡问卷、独立会话恢复和停止。运行这个测试需要准备主应用的本地资源。
 
 在 Mac 上运行 `tests/run-hook-ui.command` 可测试气泡所用的原生 Hook 面板。测试项目使用临时目录，覆盖未登记、待信任、缺项、停用、就绪和查询出错。
 
