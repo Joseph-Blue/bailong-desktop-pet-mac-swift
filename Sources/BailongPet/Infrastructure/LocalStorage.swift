@@ -15,6 +15,7 @@ enum LocalStorage {
     static var workspace: URL {Paths.data.appendingPathComponent("Workspace",isDirectory:true)}
     static var preferences: URL {URL(fileURLWithPath:NSHomeDirectory()).appendingPathComponent("Library/Preferences/"+bundleID+".plist")}
     static func size(_ url:URL) throws -> Int64 {
+        try Task.checkCancellation()
         let manager = FileManager.default
         guard manager.fileExists(atPath:url.path) else {return 0}
         let keys:Set<URLResourceKey> = [.isSymbolicLinkKey,.isDirectoryKey,.fileSizeKey]
@@ -24,6 +25,7 @@ enum LocalStorage {
         var failure: Error?, bytes:Int64 = 0
         guard let files = manager.enumerator(at:url,includingPropertiesForKeys:Array(keys),options:[],errorHandler:{_,error in failure = error; return false}) else {throw PetFailure(message:L10n.text(.diagnostics,"localStorage.size.message")+url.path)}
         for case let child as URL in files {
+            try Task.checkCancellation()
             let values = try child.resourceValues(forKeys:keys)
             if values.isSymbolicLink == true {files.skipDescendants(); continue}
             if values.isDirectory != true {bytes += Int64(values.fileSize ?? 0)}
@@ -31,7 +33,7 @@ enum LocalStorage {
         if let failure {throw failure}
         return bytes
     }
-    static func usage() throws -> LocalStorageUsage {
+    nonisolated static func usage() async throws -> LocalStorageUsage {
         let work = try size(workspace)
         return try LocalStorageUsage(data:max(0,size(Paths.data)-work)+size(preferences),workspace:work,cache:size(cache))
     }

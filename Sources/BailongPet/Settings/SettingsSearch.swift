@@ -1,7 +1,7 @@
 import SwiftUI
 
 final class SettingsWindow: NSWindow {
-    private var restoredFrame:NSRect?
+    var restoredFrame:NSRect?
     func restoreSavedFrame(named name:String) -> Bool {
         // 保存标准尺寸作为绿灯恢复目标，再读取用户保存的窗口位置与尺寸。
         restoredFrame = frame

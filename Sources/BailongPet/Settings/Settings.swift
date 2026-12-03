@@ -2,17 +2,36 @@ import SwiftUI
 import ServiceManagement
 import UniformTypeIdentifiers
 
+final class SettingsActions: ObservableObject {
+    @Published var clearingWorkspace = false
+    var onPreview: (Clip) -> Void = { _ in }
+    var onLinePreview: (Clip,String) -> Void = { _,_ in }
+    var onMessagePreview: (MessagePurpose) -> Void = { _ in }
+    var onPreviewDetails: () -> Void = {}
+    var onClearLocalData: (() throws -> Void)?
+    var onClearDefaultWorkspace: ((@escaping (Result<Void,Error>) -> Void) -> Void)?
+    var historyRecoveryReason:() -> String? = {nil}
+    var onReloadHistory:(() throws -> Void)?
+    var onExportHistory:((URL) throws -> Void)?
+    var historyExportExtension:() -> String = {"json"}
+}
+
 final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
+    struct Position {
+        var section = SettingsSection.general
+        var aboutTab = AboutPageController.Tab.about
+        var lists = [SettingsSection:SettingsItemList.Position]()
+        var search = ""
+        var standardFrame: NSRect?
+    }
+    private let actions: SettingsActions
     let window = SettingsWindow(contentRect:NSRect(x:0,y:0,width:1040,height:900),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
     let preferences: PetPreferences
     let catalog: Catalog?
     private lazy var appearancePage = MaterialPreview(preferences:preferences,window:window,
-        onPreviewDetails:{ [weak self] in self?.onPreviewDetails() })
+        onPreviewDetails:{ [weak self] in self?.actions.onPreviewDetails() })
     private let aboutPage = AboutPageController()
-    private lazy var workspacePage = WorkspaceSettingsActions(preferences:preferences,window:window,reload:{ [weak self] in self?.render() },clear:{ [weak self] completion in
-        guard let action = self?.onClearDefaultWorkspace else {completion(.failure(PetFailure(message:L10n.text(.settings,"settingsWindow.settingsPanel.message")))); return}
-        action(completion)
-    })
+    private lazy var workspacePage = WorkspaceSettingsActions(preferences:preferences, window:window, actions:actions)
     private let navigation = SettingsNavigation()
     private let pageLocation = SettingsPageLocation()
     private let searchField = NSSearchField()
@@ -25,20 +44,14 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     private var renderedSection: SettingsSection?
     private var hasShown = false
     private var hasSavedFrame = false
-    var onClose: () -> Void = {}
-    var onPreview: (Clip) -> Void = { _ in }
-    var onLinePreview: (Clip,String) -> Void = { _,_ in }
-    var onMessagePreview: (MessagePurpose) -> Void = { _ in }
-    var onPreviewDetails: () -> Void = {}
-    var onClearLocalData: (() throws -> Void)?
-    var onClearDefaultWorkspace: ((@escaping (Result<Void,Error>) -> Void) -> Void)?
-    var historyRecoveryReason:() -> String? = {nil}
-    var onReloadHistory:(() throws -> Void)?
-    var onExportHistory:((URL) throws -> Void)?
-    var historyExportExtension:() -> String = {"json"}
-    init(preferences: PetPreferences = .shared, catalog: Catalog? = nil) {
-        self.preferences = preferences; self.catalog = catalog
+    var onClose: (Position) -> Void = { _ in }
+    init(preferences: PetPreferences = .shared, catalog: Catalog? = nil, actions: SettingsActions = SettingsActions(), position: Position = Position()) {
+        self.preferences = preferences; self.catalog = catalog; self.actions = actions
         super.init()
+        navigation.section = position.section
+        aboutPage.selectTab(position.aboutTab)
+        listPositions = position.lists
+        searchField.stringValue = position.search
         NotificationCenter.default.addObserver(self,selector:#selector(startupRegistrationChanged),name:FollowLauncher.didChange,object:nil)
         window.title = L10n.text(.settings,"settingsWindow.title"); window.isReleasedWhenClosed = false; window.delegate = self
         window.styleMask.insert(.fullSizeContentView)
@@ -63,6 +76,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         window.toolbarStyle = .unified
         window.center()
         hasSavedFrame = window.restoreSavedFrame(named:"BailongSettingsWindow")
+        if let standardFrame = position.standardFrame {window.restoredFrame = standardFrame}
     }
     func show(section: SettingsSection? = nil,groupTitle:String? = nil) {
         preferences.refreshDesktopVersion()
@@ -70,6 +84,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             select(section)
         } else if renderedSection != selected {
             render()
+            if !searchField.stringValue.isEmpty {searchSettings()}
         }
         if !hasShown {
             if !hasSavedFrame {window.zoom(nil)}
@@ -91,12 +106,15 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
     func windowWillClose(_ notification: Notification) {
         window.makeFirstResponder(nil)
-        appearancePage.dismissPreview()
-        releaseItemList(); detailPage = nil
+        appearancePage.close()
+        releaseItemList()
+        let position = Position(section:selected, aboutTab:aboutPage.tab, lists:listPositions,
+                                search:searchField.stringValue, standardFrame:window.restoredFrame)
+        window.saveFrame(usingName:"BailongSettingsWindow")
+        window.setFrameAutosaveName("")
+        window.contentViewController = nil
         removeHostedPage()
-        renderedSection = nil
-        NSApp.removeWindowsItem(window)
-        onClose()
+        onClose(position)
     }
     func controlTextDidChange(_ notification:Notification) {
         guard notification.object as? NSTextField === searchField else {return}
@@ -173,25 +191,25 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         case .identity:
             hostPage {
                 IdentitySettingsView(preferences: preferences, catalog: catalog, window: window, items: IdentitySettingsPage.items(catalog: catalog),
-                                     play: { [weak self] in self?.previewItem($0) }, onLinePreview: onLinePreview)
+                                     play: { [weak self] in self?.previewItem($0) }, onLinePreview: actions.onLinePreview)
             }
-        case .activity: hostPage { ActivitySettingsPage(preferences: preferences, catalog: catalog, onPreview: onPreview) }
+        case .activity: hostPage { ActivitySettingsPage(preferences: preferences, catalog: catalog, onPreview: actions.onPreview) }
         case .messages:
             let topic:MessageSettingsPage.Topic?
             if case .messages(let current) = detailPage {
                 topic = current
             } else {topic = nil}
             hostPage {
-                MessageSettingsPage.Page(preferences: preferences, topic: topic, recoveryReason: historyRecoveryReason(),
-                                         back: { [weak self] in self?.select(.messages) }, onPreview: onMessagePreview)
+                MessageSettingsPage.Page(preferences: preferences, topic: topic, recoveryReason: actions.historyRecoveryReason(),
+                                         back: { [weak self] in self?.select(.messages) }, onPreview: actions.onMessagePreview)
             }
         case .appearance: hostPage { AppearanceSettingsPage(preferences: preferences, preview: appearancePage) }
         case .advanced:
             hostPage {
-                AdvancedSettingsView(preferences: preferences, workspace: workspacePage, recoveryReason: historyRecoveryReason(),
+                AdvancedSettingsView(preferences: preferences, workspace: workspacePage, actions: actions, recoveryReason: actions.historyRecoveryReason(),
                     exportHistory: { [weak self] in self?.exportOriginalHistory() },
                     reloadHistory: { [weak self] in
-                        do { try self?.onReloadHistory?(); self?.render() }
+                        do { try self?.actions.onReloadHistory?(); self?.render() }
                         catch { showError(settingsText("settingsWindow.advanced.error"),error) }
                     }, exportSettings: { [weak self] in self?.exportSettings() }, importSettings: { [weak self] in self?.importSettings() },
                     clearData: { [weak self] in self?.clearLocalData() }, clearCache: { [weak self] in self?.clearLocalCache() })
@@ -218,8 +236,8 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
     private func previewItem(_ item:SettingsListItem) {
         guard let clip = item.preview else {return}
-        if case .template(let key,_) = item.kind {onLinePreview(clip,preferences.statusLine(key))}
-        else {onPreview(clip)}
+        if case .template(let key,_) = item.kind {actions.onLinePreview(clip,preferences.statusLine(key))}
+        else {actions.onPreview(clip)}
     }
     private func showItemList(_ items:[SettingsListItem]) {
         let section = selected
@@ -243,7 +261,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
     }
     @objc private func clearLocalData() {
         confirmStorage(title:L10n.text(.settings,"settingsWindow.clearLocalData.title"),body:L10n.text(.settings,"settingsWindow.clearLocalData.text"),button:L10n.text(.settings,"search.add.text.82")) { [weak self] in
-            guard let action = self?.onClearLocalData else {throw PetFailure(message:L10n.text(.settings,"settingsWindow.clearLocalData.message"))}
+            guard let action = self?.actions.onClearLocalData else {throw PetFailure(message:L10n.text(.settings,"settingsWindow.clearLocalData.message"))}
             try action()
         }
     }
@@ -258,7 +276,7 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
             do {try action(); self?.render()} catch {showError(L10n.text(.settings,"settingsWindow.confirmStorage.error"),error)}
         }
     }
-    @objc private func restorePage() {window.makeFirstResponder(nil); preferences.reset(selected.keys); render(); if selected == .appearance {appearancePage.showPreview()} else if selected == .identity {onMessagePreview(.preview)}}
+    @objc private func restorePage() {window.makeFirstResponder(nil); preferences.reset(selected.keys); render(); if selected == .appearance {appearancePage.showPreview()} else if selected == .identity {actions.onMessagePreview(.preview)}}
     @objc private func restoreAll() {
         window.makeFirstResponder(nil); appearancePage.dismissPreview()
         PetDialog(L10n.text(.settings,"settingsWindow.restoreAll.messageText"),message:L10n.text(.settings,"settingsWindow.restoreAll.informativeText"),
@@ -280,11 +298,11 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         }
     }
     private func exportOriginalHistory() {
-        let ext = historyExportExtension()
+        let ext = actions.historyExportExtension()
         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension:ext) ?? .data]; panel.nameFieldStringValue = L10n.text(.settings,"settingsWindow.exportOriginalHistory.text")+ext
         PanelPresentation.present(panel,relativeTo:window) { [weak self] response in
             guard response == .OK,let url = panel.url,let self else {return}
-            do {try self.onExportHistory?(url)} catch {showError(L10n.text(.settings,"settingsWindow.exportOriginalHistory.error"),error)}
+            do {try self.actions.onExportHistory?(url)} catch {showError(L10n.text(.settings,"settingsWindow.exportOriginalHistory.error"),error)}
         }
     }
     private func exportSettings() {

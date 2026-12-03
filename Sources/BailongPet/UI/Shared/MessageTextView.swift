@@ -5,6 +5,8 @@ final class MessageTextView: LinkTextView {
     // NSTextView 的便利初始化会再次进入指定初始化；按首次使用创建，避免覆盖已分配的 Swift 存储。
     private lazy var fileEditPresentation = FileEditPresentation()
     private var fileEditInteraction:FileEditInteraction?
+    var historyFooters:HistoryTranscriptFooters?
+    private var hasFooters:Bool { historyFooters?.hasRows ?? !transcriptToolbars.isEmpty }
     var onContentLayoutChange:(() -> Void)?
     private var measuredWidth:CGFloat = -1
     private var measuredHeight:CGFloat = 0
@@ -16,21 +18,22 @@ final class MessageTextView: LinkTextView {
         NotificationCenter.default.removeObserver(self,name:PetPreferences.didChange,object:nil)
         guard window != nil else {return}
         NotificationCenter.default.addObserver(self,selector:#selector(tokenPreferenceChanged(_:)),name:PetPreferences.didChange,object:PetPreferences.shared)
-        if !transcriptToolbars.isEmpty {updateTokenLayout()}
+        if hasFooters {updateTokenLayout()}
     }
     @objc private func tokenPreferenceChanged(_ note:Notification) {
         guard let keys = note.userInfo?["keys"] as? [String],keys.contains(PetPreferences.tokenDetailsKey) || keys.contains(TokenCountFormat.key),
-              !transcriptToolbars.isEmpty else {return}
+              hasFooters else {return}
         let sender = note.userInfo?["sender"] as? TranscriptActionBar
         guard let sender,sender.superview === self else {updateTokenLayout(); return}
+        let content = sender.content
         DisclosureMotion.update(in:self,animatesLayout:false) {
             updateTokenLayout()
-            if sender.expanded {
-                layoutSubtreeIfNeeded()
-                let font = sender.content.font
-                let height = ceil(font.ascender-font.descender+font.leading)+8
-                scrollToVisible(NSRect(x:0,y:max(0,sender.frame.maxY-height),width:1,height:height))
-            }
+            guard PetPreferences.shared.bool(PetPreferences.tokenDetailsKey) else {return}
+            layoutSubtreeIfNeeded()
+            let bottom = historyFooters?.bottom(of:content,in:self) ?? sender.frame.maxY
+            let font = content.font
+            let height = ceil(font.ascender-font.descender+font.leading)+8
+            scrollToVisible(NSRect(x:0,y:max(0,bottom-height),width:1,height:height))
         }
     }
     private func updateTokenLayout() {
@@ -61,6 +64,7 @@ final class MessageTextView: LinkTextView {
     override func layout() {
         prepareInlineControls(width:bounds.width)
         super.layout()
+        historyFooters?.display(in:self)
         guard codeLayoutDirty || codeLayoutWidth != bounds.width else {return}
         guard let storage = textStorage,let manager = layoutManager else {return}
         codeLayoutDirty = false; codeLayoutWidth = bounds.width
@@ -91,6 +95,7 @@ final class MessageTextView: LinkTextView {
                 y:line.midY+textContainerOrigin.y-side/2,width:side,height:side)
         }
         for key in Array(codeToolbars.keys) where !seen.contains(key) {codeToolbars.removeValue(forKey:key)?.removeFromSuperview()}
+        guard historyFooters == nil else {return}
         var seenActions = Set<Int>()
         storage.enumerateAttribute(.transcriptActions,in:NSRange(location:0,length:storage.length)) {value,range,_ in
             guard value is TranscriptActions else {return}
@@ -115,6 +120,12 @@ final class MessageTextView: LinkTextView {
         preparingInlineControls = true; defer {preparingInlineControls = false}
         let width = footerWidth(width)
         prepareFileDisclosures(in:storage,width:width)
+        if let historyFooters {
+            historyFooters.measure(in:storage,width:width) { height,range in
+                reserveInlineHeight(height,at:range,in:storage)
+            }
+            return
+        }
         var entries = [(TranscriptActions,NSRange)]()
         storage.enumerateAttribute(.transcriptActions,in:NSRange(location:0,length:storage.length)) {value,range,_ in
             if let content = value as? TranscriptActions {entries.append((content,range))}
@@ -126,14 +137,8 @@ final class MessageTextView: LinkTextView {
         let format = PetPreferences.shared.tokenCountFormat
         for (content,range) in entries {
             let toolbar = transcriptToolbars[range.location] ?? TranscriptActionBar(content)
-            if toolbar.content !== content {toolbar.content = content}
-            if toolbar.expanded != expanded {toolbar.expanded = expanded}
-            if toolbar.countFormat != format {toolbar.countFormat = format}
+            toolbar.configure(content,expanded:expanded,format:format)
             if toolbar.superview == nil {addSubview(toolbar); transcriptToolbars[range.location] = toolbar}
-            toolbar.onToggle = { [weak toolbar] in
-                guard let toolbar else {return}
-                PetPreferences.shared.set(!toolbar.expanded,for:PetPreferences.tokenDetailsKey,from:toolbar)
-            }
             reserveInlineHeight(toolbar.arrange(width:width),at:range,in:storage)
         }
     }
@@ -234,6 +239,7 @@ final class MessageTextView: LinkTextView {
     @discardableResult private func applyContent(_ value:NSAttributedString,reset:Bool) -> Bool {
         guard reset || !attributedString().isEqual(to:value) else {return false}
         let hadSelection = !reset && selectedRange().length > 0
+        historyFooters?.invalidateMeasurements()
         if reset {textStorage?.setAttributedString(value)}
         else {replaceChangedSuffix(with:value)}
         fileEditInteraction?.contentChanged(hasRows:fileEditPresentation.hasSections,reset:reset)

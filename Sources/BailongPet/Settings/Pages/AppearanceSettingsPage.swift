@@ -40,6 +40,11 @@ final class MaterialPreview {
         previewDismissal = work; DispatchQueue.main.asyncAfter(deadline:.now()+3,execute:work)
     }
     func dismissPreview() {previewDismissal?.cancel(); previewDismissal = nil; materialPreview?.hide()}
+    func close() {
+        dismissPreview()
+        materialPreview?.window.orderOut(nil)
+        materialPreview = nil
+    }
     deinit {previewDismissal?.cancel()}
 }
 

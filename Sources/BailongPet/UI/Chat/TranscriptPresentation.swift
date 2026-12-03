@@ -39,9 +39,9 @@ final class TranscriptActions:NSObject {
 
 /// TextKit asks the SwiftUI footer for its height before reserving its paragraph.
 final class TranscriptActionBar: NSView {
-    var content: TranscriptActions { didSet { update() } }
-    var expanded = false { didSet { update() } }
-    var countFormat: TokenCountFormat = .full { didSet { update() } }
+    private(set) var content: TranscriptActions
+    private(set) var expanded = false
+    private var countFormat: TokenCountFormat = .full
     var onToggle: (() -> Void)?
     private let host = NSHostingController(rootView: AnyView(EmptyView()))
     private var measurement: (width: CGFloat, height: CGFloat)?
@@ -51,13 +51,22 @@ final class TranscriptActionBar: NSView {
         host.view.autoresizingMask = [.width, .height]
         host.view.frame = bounds
         addSubview(host.view)
+        onToggle = { [weak self] in
+            guard let self else {return}
+            PetPreferences.shared.set(!self.expanded,for:PetPreferences.tokenDetailsKey,from:self)
+        }
         update()
     }
     required init?(coder: NSCoder) { fatalError() }
+    func configure(_ content:TranscriptActions,expanded:Bool,format:TokenCountFormat) {
+        guard self.content !== content || self.expanded != expanded || countFormat != format else {return}
+        self.content = content; self.expanded = expanded; countFormat = format
+        update()
+    }
     private func update() {
         measurement = nil
         host.rootView = AnyView(TranscriptFooter(content: content, expanded: expanded, format: countFormat,
-            toggle: { [weak self] in self?.onToggle?() }).modifier(PetTheme()))
+            toggle: { [weak self] in self?.onToggle?() }).id(content.id).modifier(PetTheme()))
     }
     func arrange(width: CGFloat) -> CGFloat {
         if let measurement, measurement.width == width { return measurement.height }

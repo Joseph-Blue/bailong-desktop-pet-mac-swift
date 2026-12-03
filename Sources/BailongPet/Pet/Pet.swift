@@ -46,7 +46,9 @@ final class PetController: NSObject, NSMenuDelegate {
     var diagnostics: DiagnosticsPanel?
     var syncDiagnostics: () -> String = { L10n.text(.diagnostics,"pet.toastSnapshot.text") }
     var cliDiagnostics: () -> String = { L10n.text(.diagnostics,"pet.toastSnapshot.text.2") }
-    let settings: SettingsPanel
+    let settingsActions = SettingsActions()
+    private var settings: SettingsPanel?
+    private var settingsPosition = SettingsPanel.Position()
     let preferences: PetPreferences
     let defaults: UserDefaults
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -104,7 +106,7 @@ final class PetController: NSObject, NSMenuDelegate {
     var activeTasks = Set<String>()
     var quotaActive = false
     var manualHidden = false, fullscreenHidden = false, sleeping = false
-    var menuOpen = false, settingsOpen = false
+    var menuOpen = false
     var composerVisible = false {didSet {if composerVisible {progressBubble.hide()}}}
     var composerFrame:() -> CGRect? = {nil}
     private var greetingPending = true
@@ -191,7 +193,6 @@ final class PetController: NSObject, NSMenuDelegate {
     init(catalog: Catalog, defaults: UserDefaults = SettingsStorage.defaults) {
         self.defaults = defaults; self.catalog = catalog; current = catalog.idle
         preferences = defaults === SettingsStorage.defaults ? .shared : PetPreferences(defaults:defaults)
-        settings = SettingsPanel(preferences:preferences,catalog:catalog)
         window = PetSpritePanel(contentRect: NSRect(x: 0,y: 0,width: Self.defaultCanvasSize,height: Self.defaultCanvasSize), styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         decoder.configure(bufferCapacity:preferences.animationBufferFrames,preloadWhole:preferences.bool("preloadWholeAnimation"))
@@ -225,15 +226,11 @@ final class PetController: NSObject, NSMenuDelegate {
         bubble.onVisibilityChange = { [weak self] in self?.refreshWorkspaceBars() }
         progressBubble.onVisibilityChange = { [weak self] in self?.refreshWorkspaceBars() }
         progressBubble.onCardLayout = { [weak self] in self?.placeBubble() }
-        settings.onPreview = { [weak self] clip in self?.preview(clip) }
-        settings.onLinePreview = { [weak self] clip,line in self?.preview(clip,line:line) }
-        settings.onMessagePreview = { [weak self] purpose in self?.showSizePreview(purpose:purpose,userRequested:true) }
-        settings.onPreviewDetails = { [weak self] in self?.onHistory(nil) }
+        settingsActions.onPreview = { [weak self] clip in self?.preview(clip) }
+        settingsActions.onLinePreview = { [weak self] clip,line in self?.preview(clip,line:line) }
+        settingsActions.onMessagePreview = { [weak self] purpose in self?.showSizePreview(purpose:purpose,userRequested:true) }
+        settingsActions.onPreviewDetails = { [weak self] in self?.onHistory(nil) }
         observationTokens.append(NotificationCenter.default.addObserver(forName:PetPreferences.didChange,object:preferences,queue:.main) { [weak self] note in self?.settingsChanged(note.userInfo?["keys"] as? [String] ?? []) })
-        settings.onClose = { [weak self] in
-            guard let self else { return }; self.settingsOpen = false
-            if self.bubble.kind == "preview" { self.bubble.hide() }; self.interaction()
-        }
         configureAnimationTimer()
         desktopTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.checkDesktop() }
         let center = NSWorkspace.shared.notificationCenter
@@ -1121,7 +1118,19 @@ final class PetController: NSObject, NSMenuDelegate {
     }
     func showSettings(section:SettingsSection? = nil,groupTitle:String? = nil) {
         if composerVisible { onDismissComposer() }
-        settingsOpen = true; interaction(); settings.show(section:section,groupTitle:groupTitle)
+        if settings == nil {
+            let panel = SettingsPanel(preferences:preferences, catalog:catalog, actions:settingsActions, position:settingsPosition)
+            panel.onClose = { [weak self] position in
+                guard let self else {return}
+                self.settingsPosition = position
+                self.settings = nil
+                if self.bubble.kind == "preview" {self.bubble.hide()}
+                self.interaction()
+            }
+            settings = panel
+        }
+        interaction()
+        settings?.show(section:section,groupTitle:groupTitle)
     }
     func showDiagnostics() {
         if !preferences.bool("showDiagnostics") {preferences.set(true,for:"showDiagnostics")}
@@ -1193,7 +1202,7 @@ final class PetController: NSObject, NSMenuDelegate {
         }
         if !Set(keys).isDisjoint(with:["petPercent","bubblePercent","messageFontSize","bubbleAspectEnabled","bubbleAspectRatio"]) {
             resize(Int(preferences.number("petPercent")),Int(preferences.number("bubblePercent")))
-            if !bubble.refreshAppearance(),settingsOpen {showSizePreview()}
+            if !bubble.refreshAppearance(),settings != nil {showSizePreview()}
         }
         if !Set(keys).isDisjoint(with:["progressToastEnabled","showThinkingProgress","showToolProgress","hideToolFailures"]) {progressBubble.hide()}
         if keys.contains("progressToastSeconds") {progressBubble.refreshDuration()}
@@ -1242,7 +1251,7 @@ final class PetController: NSObject, NSMenuDelegate {
         if let visibleActivity {ProcessInfo.processInfo.endActivity(visibleActivity); self.visibleActivity = nil}
         diagnostics?.stop(); visibilityFade.stop(); view.releaseDisplayTracking()
         motionDisplayLink?.invalidate(); motionDisplayLink = nil
-        startup?.orderOut(nil); timer?.invalidate(); desktopTimer?.invalidate(); gestures.cancelRecall(); decoder.close(); bubble.hide(); progressBubble.hide(); settings.window.orderOut(nil)
+        startup?.orderOut(nil); timer?.invalidate(); desktopTimer?.invalidate(); gestures.cancelRecall(); decoder.close(); bubble.hide(); progressBubble.hide(); settings?.window.close()
         for token in observationTokens { NSWorkspace.shared.notificationCenter.removeObserver(token); NotificationCenter.default.removeObserver(token) }
         NSStatusBar.system.removeStatusItem(status); window.orderOut(nil)
     }

@@ -114,18 +114,18 @@ final class ChatController {
             composerSelection = saved.resolve(in:store.conversations) ?? (saved.kind == .persona ? selected : nil)
             recentComposerTargets[saved.kind] = composerSelection?.key
         }
-        pet.settings.historyRecoveryReason = { [weak self] in self?.store.readOnlyReason }
-        pet.settings.onReloadHistory = { [weak self] in try self?.reloadHistory() }
-        pet.settings.onClearDefaultWorkspace = { [weak self] completion in
+        pet.settingsActions.historyRecoveryReason = { [weak self] in self?.store.readOnlyReason }
+        pet.settingsActions.onReloadHistory = { [weak self] in try self?.reloadHistory() }
+        pet.settingsActions.onClearDefaultWorkspace = { [weak self] completion in
             guard let self else {completion(.failure(PetFailure(message:L10n.text(.conversation,"chatController.message")))); return}
             self.clearBuiltInWorkspace(completion:completion)
         }
-        pet.settings.historyExportExtension = { [weak self] in self?.store.exportExtension ?? "json" }
+        pet.settingsActions.historyExportExtension = { [weak self] in self?.store.exportExtension ?? "json" }
         ui.onReleaseHistory = { [weak self] in
             self?.store.clearBodyCache(); self?.historyInputPage = []; self?.historyInputRequest = UUID()
         }
         ui.onHistoryPage = { [weak self] conversation,turns in self?.loadHistoryInputs(conversation,turns:turns) }
-        pet.settings.onExportHistory = { [weak self] url in try self?.store.exportOriginal(to:url) }
+        pet.settingsActions.onExportHistory = { [weak self] url in try self?.store.exportOriginal(to:url) }
         store.onError = { [weak self] error in
             guard let self else{return}
             if self.store.isReadOnly {

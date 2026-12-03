@@ -89,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Worksp
             let chat = try ChatController(pet:pet); self.chat = chat
             let sync = DesktopSync(chat:chat); self.sync = sync
             if let monitor = TerminalMonitor.active {chat.connection.reportMonitorState(to:monitor)}
-            pet.settings.onClearLocalData = { [weak chat,weak sync] in
+            pet.settingsActions.onClearLocalData = { [weak chat,weak sync] in
                 guard let chat,let sync else {throw PetFailure(message:L10n.text(.app,"application.loadChat.message"))}
                 try chat.clearLocalData(); sync.clearLocalProjection()
             }

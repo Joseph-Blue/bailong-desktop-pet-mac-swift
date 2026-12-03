@@ -27,7 +27,16 @@ final class ChatInterface: NSObject, NSWindowDelegate {
     var composerFrame:NSRect {composerView.composerMotion.frame}
     func moveComposer(to origin:NSPoint,screenFrame:CGRect? = nil) {composerView.move(to:origin,screenFrame:screenFrame)}
     let history = HistoryWindow(contentRect:NSRect(x:0,y:0,width:1100,height:850),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-    let historyEditor = MessageEditor(), transcript = MessageTextView()
+    let historyEditor = MessageEditor()
+    private lazy var historyReadingContainer = NSView()
+    private var historyText:MessageTextView?
+    var transcript:MessageTextView {
+        if let historyText {return historyText}
+        let view = MessageTextView()
+        view.historyFooters = HistoryTranscriptFooters()
+        historyText = view
+        return view
+    }
     private let detailState = HistoryDetailState()
     private let sidebarState = HistorySidebarState()
     private let workspaceStatus = WorkspaceStatusView()
@@ -106,47 +115,18 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         composerView.onRetrySettings = { [weak self] in self?.onRetrySettings(.composer) }
         composerView.onHide = { [weak self] in self?.onHide() }
         history.styleMask.insert(.fullSizeContentView)
-        let sidebar = HistorySidebar(
-            state: sidebarState,
-            select: { [weak self] in self?.onSelect($0) },
-            revealMatch: { [weak self] in self?.revealSearchResult() },
-            rename: { [weak self] in self?.renameConversation($0) },
-            sync: { [weak self] in self?.onSyncTitle($0) },
-            delete: { [weak self] in self?.confirmDeleteConversation($0) }
-        )
         searchField.placeholderString = L10n.text(.conversation,"chatWindow.toolbar.text")
         searchField.setAccessibilityLabel(L10n.text(.conversation,"chatWindow.toolbar.text.2"))
         searchField.sendsSearchStringImmediately = true; searchField.target = self; searchField.action = #selector(searchHistory)
         history.toolbarStyle = .unified
         history.focusSearch = { [weak self] in self?.focusHistorySearch() }
         history.nextMatch = { [weak self] backwards in self?.navigateMatch(backwards ? -1 : 1) }
-        transcript.isEditable = false; transcript.isSelectable = true
-        transcript.selectionBackground = .windowBackgroundColor
-        transcript.onContentLayoutChange = { [weak self] in self?.updateSearchHighlights(reveal:false) }
-        let reading = ChatViewLayout.editorScroll(transcript); reading.drawsBackground = false
-        history.acceptsMouseMovedEvents = true
-        // 保留 TextKit 行内留白，使实际文字起点与顶部信息行同为 24pt。
-        transcript.textContainerInset = NSSize(width:24-(transcript.textContainer?.lineFragmentPadding ?? 0),height:14)
-        reading.contentView.postsBoundsChangedNotifications = true
-        NotificationCenter.default.addObserver(self,selector:#selector(historyScrolled(_:)),name:NSView.boundsDidChangeNotification,object:reading.contentView)
         historyEditor.placeholder = historyPlaceholder
         historyEditor.usesCompactContextMenu = true
-        historyInput = ChatViewLayout.inputBox(historyEditor)
+        history.acceptsMouseMovedEvents = true
         historyModel = ModelSelector(models)
         historyModel.onSummaryChange = { [weak self] in self?.updateHistoryModelWidth() }
         workspaceStatus.onOpen = { [weak self] in self?.onOpenWorkspace($0) }
-        let detail = HistoryDetailView(state:detailState, transcript:reading, editor:historyInput,
-            workspace:workspaceStatus, model:historyModel, inherited:inheritedSettings,
-            match:{ [weak self] in self?.navigateMatch($0) }, page:{ [weak self] in self?.moveHistoryPage($0) },
-            retry:{ [weak self] in self?.onRetrySettings(.history) }, stop:{ [weak self] in self?.stopTarget(.history) },
-            check:{ [weak self] in self?.checkTarget(.history) }, send:{ [weak self] nextTurnAfter in
-                guard let self else {return}
-                self.submit(self.historyEditor,nextTurnAfter:nextTurnAfter)
-            })
-        history.contentViewController = NSHostingController(rootView:HistoryWindowContent(sidebar:sidebar,detail:detail,state:sidebarState,
-            search:searchField,newChat:{ [weak self] in self?.newChat() },chooseFolder:{ [weak self] in self?.chooseFolder() },
-            openCodex:{ [weak self] in self?.goCodex() },reveal:{ [weak self] in self?.revealFolder() },
-            delete:{ [weak self] in self?.deleteSelectedConversation() }))
         historyEditor.onTextChange = { [weak self] in self?.resizeHistoryInput() }
         historyEditor.send = { [weak self] in
             guard let self else {return}
@@ -165,6 +145,43 @@ final class ChatInterface: NSObject, NSWindowDelegate {
             NotificationCenter.default.addObserver(self,selector:#selector(updateShortcuts),name:ChatModelSettings.changed,object:settings)
         }
         NotificationCenter.default.addObserver(self,selector:#selector(updateShortcuts),name:PetPreferences.didChange,object:nil)
+    }
+    private func mountHistoryContent() {
+        if historyText?.enclosingScrollView == nil {
+            transcript.isEditable = false; transcript.isSelectable = true
+            transcript.selectionBackground = .windowBackgroundColor
+            transcript.onContentLayoutChange = { [weak self] in self?.updateSearchHighlights(reveal:false) }
+            let reading = ChatViewLayout.editorScroll(transcript); reading.drawsBackground = false
+            // 保留 TextKit 行内留白，使实际文字起点与顶部信息行同为 24pt。
+            transcript.textContainerInset = NSSize(width:24-(transcript.textContainer?.lineFragmentPadding ?? 0),height:14)
+            reading.contentView.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(self,selector:#selector(historyScrolled(_:)),name:NSView.boundsDidChangeNotification,object:reading.contentView)
+            reading.frame = historyReadingContainer.bounds
+            reading.autoresizingMask = [.width,.height]
+            historyReadingContainer.addSubview(reading)
+        }
+        guard history.contentViewController == nil else {return}
+        historyInput = ChatViewLayout.inputBox(historyEditor)
+        let sidebar = HistorySidebar(
+            state: sidebarState,
+            select: { [weak self] in self?.onSelect($0) },
+            revealMatch: { [weak self] in self?.revealSearchResult() },
+            rename: { [weak self] in self?.renameConversation($0) },
+            sync: { [weak self] in self?.onSyncTitle($0) },
+            delete: { [weak self] in self?.confirmDeleteConversation($0) }
+        )
+        let detail = HistoryDetailView(state:detailState, transcript:historyReadingContainer, editor:historyInput,
+            workspace:workspaceStatus, model:historyModel, inherited:inheritedSettings,
+            match:{ [weak self] in self?.navigateMatch($0) }, page:{ [weak self] in self?.moveHistoryPage($0) },
+            retry:{ [weak self] in self?.onRetrySettings(.history) }, stop:{ [weak self] in self?.stopTarget(.history) },
+            check:{ [weak self] in self?.checkTarget(.history) }, send:{ [weak self] nextTurnAfter in
+                guard let self else {return}
+                self.submit(self.historyEditor,nextTurnAfter:nextTurnAfter)
+            })
+        history.contentViewController = NSHostingController(rootView:HistoryWindowContent(sidebar:sidebar,detail:detail,state:sidebarState,
+            search:searchField,newChat:{ [weak self] in self?.newChat() },chooseFolder:{ [weak self] in self?.chooseFolder() },
+            openCodex:{ [weak self] in self?.goCodex() },reveal:{ [weak self] in self?.revealFolder() },
+            delete:{ [weak self] in self?.deleteSelectedConversation() }))
     }
     @objc private func updateShortcuts() {
         let shortcut = PetPreferences.shared.sendShortcut
@@ -376,9 +393,9 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         composerView.updateLayout()
         updateHistoryModelWidth()
         composerEditor.placeholder = composerState.kind == .project ? L10n.text(.conversation,"chatWindow.refresh.text.2") : PetPreferences.shared.fixedText(L10n.text(.dialogue,"dialogue.composerPlaceholder"))
+        guard historyVisible else {return}
         let messageDirectory = selected.cwd.isEmpty ? nil : URL(fileURLWithPath:selected.cwd,isDirectory:true)
         transcript.linkBaseDirectory = {messageDirectory}
-        guard historyVisible else {return}
         refreshTranscript(selected)
     }
 
@@ -440,6 +457,7 @@ final class ChatInterface: NSObject, NSWindowDelegate {
     }
     @objc private func historyScrolled(_ notification:Notification) {
         guard let clip = notification.object as? NSClipView else {return}
+        historyText?.needsLayout = true
         let scrolled = clip.bounds.minY > 0
         if detailState.scrolled != scrolled { detailState.scrolled = scrolled }
     }
@@ -466,12 +484,18 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         searchDataSignature.removeAll(); snippets.removeAll()
         order = ConversationOrder(); visibleConversations.removeAll(); sidebarState.rows = []; sidebarState.selection = nil
         findMatches.removeAll(); matchIndex = 0
-        transcript.releaseRenderedContent()
+        if let reading = historyText?.enclosingScrollView {
+            NotificationCenter.default.removeObserver(self,name:NSView.boundsDidChangeNotification,object:reading.contentView)
+            historyText?.releaseRenderedContent()
+            reading.documentView = nil
+            reading.removeFromSuperview()
+        }
+        historyText = nil
         onReleaseHistory()
     }
     func windowDidMiniaturize(_ notification:Notification) {if notification.object as? NSWindow === history {workspaceStatus.deactivate()}}
     func openHistory() {
-        hideComposer(); onOpenHistory()
+        hideComposer(); mountHistoryContent(); onOpenHistory()
         if let icon = AppIcons.application {NSApp.applicationIconImage = icon}
         history.miniwindowImage = NSApp.applicationIconImage
         // 历史窗口打开或最小化期间保留 Dock 入口，关闭后移除。

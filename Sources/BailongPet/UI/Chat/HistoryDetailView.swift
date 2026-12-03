@@ -35,7 +35,7 @@ final class HistoryDetailState: ObservableObject {
 
 struct HistoryDetailView: View {
     @ObservedObject var state: HistoryDetailState
-    let transcript: NSScrollView
+    let transcript: NSView
     let editor: MessageInputBox
     let workspace: WorkspaceStatusView
     let model: ModelSelector

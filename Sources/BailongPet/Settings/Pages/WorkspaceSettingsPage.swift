@@ -1,17 +1,13 @@
 import SwiftUI
 
-final class WorkspaceSettingsActions: ObservableObject {
+final class WorkspaceSettingsActions {
     let preferences: PetPreferences
     unowned let window: NSWindow
-    let reload: () -> Void
-    let clear: (@escaping (Result<Void,Error>) -> Void) -> Void
-    @Published private(set) var clearing = false
-    init(preferences: PetPreferences, window: NSWindow, reload: @escaping () -> Void,
-         clear: @escaping (@escaping (Result<Void,Error>) -> Void) -> Void) {
+    let actions: SettingsActions
+    init(preferences: PetPreferences, window: NSWindow, actions: SettingsActions) {
         self.preferences = preferences
         self.window = window
-        self.reload = reload
-        self.clear = clear
+        self.actions = actions
     }
     func chooseDirectory() {
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true
@@ -21,21 +17,23 @@ final class WorkspaceSettingsActions: ObservableObject {
             guard let self,response == .OK,let directory = panel.url else {return}
             let path = directory.standardizedFileURL.path
             self.preferences.set(path == LocalStorage.workspace.path ? "" : path,for:"defaultWorkspace")
-            self.reload()
         }
     }
     func confirmClear() {
-        guard !clearing else {return}
+        guard !actions.clearingWorkspace else {return}
         window.makeFirstResponder(nil)
         PetDialog(L10n.text(.settings,"workspace.confirmClear.messageText"),
             message:L10n.text(.settings,"workspace.confirmClear.informativeText")+LocalStorage.workspace.path,
             buttons:[L10n.text(.conversation,"chatWindow.renameConversation.button.2"),L10n.text(.settings,"workspace.confirmClear.button.2")],
             primary:nil,cancel:0,destructive:1).present(on:window) { [weak self] response in
             guard let self,response == .alertSecondButtonReturn else {return}
-            self.clearing = true; self.reload()
-            self.clear { [weak self] result in
-                guard let self else {return}
-                self.clearing = false; self.reload()
+            guard let clear = self.actions.onClearDefaultWorkspace else {
+                showError(L10n.text(.settings,"workspace.confirmClear.error"),PetFailure(message:L10n.text(.settings,"settingsWindow.settingsPanel.message")))
+                return
+            }
+            self.actions.clearingWorkspace = true
+            clear { [actions = self.actions] result in
+                actions.clearingWorkspace = false
                 if case .failure(let error) = result {showError(L10n.text(.settings,"workspace.confirmClear.error"),error)}
             }
         }
@@ -44,7 +42,8 @@ final class WorkspaceSettingsActions: ObservableObject {
 
 struct AdvancedSettingsView: View {
     @ObservedObject var preferences: PetPreferences
-    @ObservedObject var workspace: WorkspaceSettingsActions
+    let workspace: WorkspaceSettingsActions
+    @ObservedObject var actions: SettingsActions
     let recoveryReason: String?
     let exportHistory: () -> Void
     let reloadHistory: () -> Void
@@ -70,8 +69,8 @@ struct AdvancedSettingsView: View {
                     .disabled(preferences.string("defaultWorkspace").isEmpty)
             }
             SettingsField(title: settingsText("search.add.text.76"),detail: settingsText("workspace.render.text.5") + LocalStorage.workspace.path) {
-                Button(settingsText(workspace.clearing ? "workspace.cleanup" : "workspace.cleanup.2"), role: .destructive, action: workspace.confirmClear)
-                    .disabled(workspace.clearing)
+                Button(settingsText(actions.clearingWorkspace ? "workspace.cleanup" : "workspace.cleanup.2"), role: .destructive, action: workspace.confirmClear)
+                    .disabled(actions.clearingWorkspace)
             }
         } header: { heading("search.add.text.73","folder") } footer: { Text(settingsText("workspace.render.text.6")) }
         if let recoveryReason {
@@ -103,12 +102,19 @@ struct AdvancedSettingsView: View {
                 Button(settingsText("settingsWindow.advanced.button.7")) { generation += 1 }.controlSize(.small)
             }
         }
-        .task(id:generation) {
-            let result = await Task.detached(priority:.utility) { Result { try LocalStorage.usage() } }.value
-            guard !Task.isCancelled else { return }
-            switch result {
-            case .success(let result): usage = result; failure = nil
-            case .failure(let error): usage = nil; failure = error.localizedDescription
+        .onChange(of: actions.clearingWorkspace) { _, clearing in
+            if !clearing { generation += 1 }
+        }
+        .task(id:generation, priority:.utility) {
+            do {
+                let reading = try await LocalStorage.usage()
+                try Task.checkCancellation()
+                usage = reading
+                failure = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                usage = nil
+                failure = error.localizedDescription
             }
         }
     }
