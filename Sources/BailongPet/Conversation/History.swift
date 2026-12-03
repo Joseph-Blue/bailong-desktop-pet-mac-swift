@@ -183,6 +183,7 @@ final class HistoryStore {
     var exportExtension:String {exportSourceURL.pathExtension}
     func clearBodyCache() {database?.clearCache()}
     var cachedBodyBytes:Int {database?.cachedBytes ?? 0}
+    var bodyDiskReadCount:Int {database?.diskReadCount ?? 0}
     var isReadOnly:Bool {readOnlyReason != nil}
     private let queue = DispatchQueue(label:L10n.text(.conversation,"history.queue.label"))
     private let lock = NSLock()

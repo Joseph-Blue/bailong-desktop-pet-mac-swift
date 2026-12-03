@@ -102,6 +102,8 @@ final class DesktopPermissionListener {
     private let path:String
     private var listener:DispatchSourceRead?
     private var clients = [UUID:Client]()
+    private(set) var revision:UInt64 = 0
+    var hasClients:Bool {!clients.isEmpty}
     var canPresent:()->Bool = {false}
     init(path:String = Hook.socketPath) {self.path = path}
 
@@ -134,6 +136,7 @@ final class DesktopPermissionListener {
         let source = DispatchSource.makeReadSource(fileDescriptor:fd,queue:.main)
         let client = Client(source)
         clients[client.id] = client
+        revision &+= 1
         source.setEventHandler { [weak self,weak client] in
             guard let self,let client else {return}
             var bytes = [UInt8](repeating:0,count:4096)
@@ -143,7 +146,7 @@ final class DesktopPermissionListener {
             client.buffer.append(contentsOf:bytes.prefix(count))
             guard client.buffer.contains(10) else {return}
             guard client.buffer.last == 10,let request = try? JSONDecoder().decode(Hook.Request.self,from:client.buffer) else {self.remove(client); return}
-            client.request = request; client.buffer = Data()
+            client.request = request; client.buffer = Data(); self.revision &+= 1
         }
         source.setCancelHandler {Darwin.close(fd)}
         source.resume()
@@ -179,7 +182,10 @@ final class DesktopPermissionListener {
     }
 
     private func remove(_ client:Client) {
-        if clients.removeValue(forKey:client.id) != nil {client.source.cancel()}
+        if clients.removeValue(forKey:client.id) != nil {
+            client.source.cancel()
+            revision &+= 1
+        }
     }
     func discard() {for client in Array(clients.values) {remove(client)}}
     func stop() {

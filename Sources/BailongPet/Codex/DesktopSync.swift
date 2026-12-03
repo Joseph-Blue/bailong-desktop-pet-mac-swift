@@ -101,9 +101,12 @@ final class DesktopSync {
     private let born = Date().timeIntervalSince1970
     private var tracked = [String:PublicSnapshot]()
     private var fingerprints = [String:[String]](), changedAt = [String:Double](), noticedAt = [String:Double]()
+    private(set) var settledFingerprints = [String:[String]]()
     private var running = Set<String>()
     private var skippedQuestionIDs = Set<String>()
     private var lastLegacyQuestions:Bool?
+    private var lastPollLegacy:Bool?
+    private var lastHookRevision:UInt64 = 0
     private var clearedBefore = UserDefaults.standard.double(forKey:"desktopHistoryClearedBefore")
     func clearLocalProjection() {
         permissionHook.discard()
@@ -111,7 +114,7 @@ final class DesktopSync {
         clearedBefore = Date().timeIntervalSince1970
         UserDefaults.standard.set(clearedBefore,forKey:"desktopHistoryClearedBefore")
         for key in running {chat.pet.taskEnded(key,status:"interrupted")}
-        running.removeAll(); tracked.removeAll(); fingerprints.removeAll(); noticedAt.removeAll(); changedAt.removeAll()
+        running.removeAll(); tracked.removeAll(); fingerprints.removeAll(); settledFingerprints.removeAll(); noticedAt.removeAll(); changedAt.removeAll()
         chat.desktopSession.observedTurns = []; chat.desktopTaskReadStatus = L10n.text(.conversation,"chatController.quota.text")
     }
     private(set) var diagnostics = L10n.text(.conversation,"desktopSync.diagnostics")
@@ -151,8 +154,16 @@ final class DesktopSync {
         let keys = tracked.filter {$0.value.logical == conversation.threadID || $0.value.actual == conversation.threadID}.map(\.key)
         for key in keys {
             tracked.removeValue(forKey:key); fingerprints.removeValue(forKey:key)
+            settledFingerprints.removeValue(forKey:key)
             noticedAt.removeValue(forKey:key); changedAt.removeValue(forKey:key)
             if running.remove(key) != nil {chat.pet.stopObservingTask(key)}
+        }
+        if let threadID = conversation.threadID {
+            let prefix = threadID + ":"
+            let turnIDs = Set(conversation.turns.compactMap(\.id))
+            for key in settledFingerprints.keys where key.hasPrefix(prefix) || key.split(separator:":").last.map({turnIDs.contains(String($0))}) == true {
+                settledFingerprints.removeValue(forKey:key)
+            }
         }
     }
     private func poll() {
@@ -160,12 +171,18 @@ final class DesktopSync {
         configurePermissionHook(chat.pet.preferences.projectSendChannel)
         chat.checkTaskReminder(now:Date().timeIntervalSince1970)
         chat.refreshDesktopSettingsIfNeeded(userInitiated: false)
-        guard !reading && !stopped else{return}; reading = true
+        guard !reading && !stopped else{return}
+        let legacy = chat.pet.preferences.projectSendChannel == .legacy
+        let titleIDs = chat.store.recordsAutomatically && Date().timeIntervalSince(lastTitleSync) >= 5 ? chat.store.conversations.filter {$0.external && $0.coreSidecar != true && $0.localTitle == nil}.compactMap(\.threadID) : []
+        let historyDue = Date().timeIntervalSince(lastHistoryRead) >= 1
+        let hookChanged = !legacy && (permissionHook.hasClients || permissionHook.revision != lastHookRevision)
+        let modeChanged = lastPollLegacy != nil && lastPollLegacy != legacy
+        if !legacy && !historyDue && titleIDs.isEmpty && !hookChanged && !modeChanged {return}
+        lastPollLegacy = legacy
+        reading = true
         let excluded = Set(chat.store.conversations.filter{!$0.external || $0.coreSidecar == true}.compactMap{$0.threadID}).union(chat.store.deletedThreads)
         let watched = tracked.values.filter{running.contains($0.key)}
         let unresolvedThreads = Set(chat.store.conversations.filter {$0.external && $0.coreSidecar != true && $0.turns.contains(where:{activeStatuses.contains($0.status)})}.compactMap(\.threadID))
-        let titleIDs = chat.store.recordsAutomatically && Date().timeIntervalSince(lastTitleSync) >= 5 ? chat.store.conversations.filter {$0.external && $0.coreSidecar != true && $0.localTitle == nil}.compactMap(\.threadID) : []
-        let legacy = chat.pet.preferences.projectSendChannel == .legacy
         queue.async { [weak self] in
             guard let self else{return}
             do {
@@ -203,7 +220,10 @@ final class DesktopSync {
                 DispatchQueue.main.async {
                     self.reading = false; guard !self.stopped else {return}
                     guard legacy == (self.chat.pet.preferences.projectSendChannel == .legacy) else {return}
-                    if !legacy {self.permissionHook.project(into:&values)}
+                    if !legacy {
+                        self.permissionHook.project(into:&values)
+                        self.lastHookRevision = self.permissionHook.revision
+                    }
                     self.recordReadIssue(monitorIssue)
                     self.chat.desktopTaskReadStatus = nil
                     self.chat.desktopSession.observedTurns = values.filter {$0.isLatest && $0.started > self.clearedBefore && !self.chat.store.deletedThreads.contains($0.logical)}.map(\.observedTurn)
@@ -214,7 +234,7 @@ final class DesktopSync {
                             conversation.title = title; changed = true
                         }
                     }
-                    let displayChanged = values.contains {self.fingerprints[$0.key] != $0.fingerprint || self.tracked[$0.key]?.activity != $0.activity}
+                    let displayChanged = self.hasDisplayChange(values)
                     let recordsChanged = self.accept(values)
                     if let approvalError = approvalError ?? (legacy ? nil : self.hookStartError) {
                         self.diagnostics += L10n.text(.conversation,"desktopSync.poll.text.3")+approvalError
@@ -231,7 +251,16 @@ final class DesktopSync {
                 self.chat.desktopSession.observedTurns = []; self.chat.desktopTaskReadStatus = L10n.text(.conversation,"desktopSync.poll.text.6"); self.diagnostics = L10n.text(.conversation,"desktopSync.poll.text.7") + error.localizedDescription; self.status = L10n.text(.conversation,"desktopSync.poll.text.8")+error.localizedDescription}}
         }
     }
-    private func accept(_ values: [PublicSnapshot]) -> Bool {
+    func hasDisplayChange(_ values: [PublicSnapshot]) -> Bool {
+        values.contains {
+            if tracked[$0.key] != nil {
+                return fingerprints[$0.key] != $0.fingerprint || tracked[$0.key]?.activity != $0.activity
+            }
+            return settledFingerprints[$0.key] != $0.fingerprint
+        }
+    }
+    @discardableResult
+    func accept(_ values: [PublicSnapshot]) -> Bool {
         var changed = false
         let channel = chat.pet.preferences.projectSendChannel
         let legacyQuestions = channel == .legacy
@@ -265,6 +294,7 @@ final class DesktopSync {
                 existing.createdWithChatGPT = true; changed = true
             }
             if tracked[key] == nil && !active && (initial || value.started < born || previouslyFinished) {
+                if settledFingerprints[key] == value.fingerprint {continue}
                 // 补齐扫描范围内已有历史的图片入口与文件摘要，不把旧任务重新弹出或新增为历史。
                 if chat.store.recordsAutomatically,!chat.store.isReadOnly,
                    let conversation = existing,
@@ -280,6 +310,7 @@ final class DesktopSync {
                         turn.tokenUsage = value.tokenUsage; turn.tokenUsageError = value.tokenUsageError; changed = true
                     }
                 }
+                settledFingerprints[key] = value.fingerprint
                 continue
             }
             if tracked[key] == nil && active && value.started < born-86400 {continue}
@@ -319,6 +350,7 @@ final class DesktopSync {
                     else if previousAttention != nil {monitor.write(.approval,context()+L10n.text(.tasks,"desktopSync.attention.text.4"))}
                 }
             }
+            settledFingerprints.removeValue(forKey:key)
             tracked[key] = value
             if previous == nil {noticedAt[key] = now}
             if previous?.activity != value.activity {changedAt[key] = now}
@@ -420,6 +452,7 @@ final class DesktopSync {
         let retained = present.union(running)
         tracked = tracked.filter {retained.contains($0.key)}
         fingerprints = fingerprints.filter {retained.contains($0.key)}
+        settledFingerprints = settledFingerprints.filter {retained.contains($0.key)}
         changedAt = changedAt.filter {retained.contains($0.key)}
         noticedAt = noticedAt.filter {retained.contains($0.key)}
         diagnostics = L10n.format(.conversation,"desktopSync.accept.text",String(describing:values.count),String(describing:running.count),String(describing:missing.count)) + Date().formatted(.dateTime.hour(.twoDigits(amPM:.omitted)).minute(.twoDigits).second(.twoDigits))

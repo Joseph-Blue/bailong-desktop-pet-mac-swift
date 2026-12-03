@@ -58,8 +58,10 @@ final class HistoryDatabase: @unchecked Sendable {
     private var bytes = 0
     let cacheLimit = 2 * 1024 * 1024
     private var failure:String?
+    private var reads = 0
     var readFailure:String? {lock.withLock {failure}}
     var cachedBytes:Int {lock.withLock {bytes}}
+    var diskReadCount:Int {lock.withLock {reads}}
     var onReadFailure:((Error) -> Void)?
     let url:URL
     init(url:URL) throws {
@@ -120,6 +122,7 @@ final class HistoryDatabase: @unchecked Sendable {
     func body(_ id:String) throws -> HistoryBody {
         try lock.withLock {
             if let cached = cache[id] {order.removeAll {$0 == id}; order.append(id); return cached.0}
+            reads += 1
             guard let json = try scalar("SELECT body FROM history_bodies WHERE id=?",[id]) else {throw PetFailure(message:L10n.text(.conversation,"historyBody.body.message")+id)}
             let value = try JSONDecoder().decode(HistoryBody.self,from:Data(json.utf8))
             let cost = max(json.utf8.count,value.cost)

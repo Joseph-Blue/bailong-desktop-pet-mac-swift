@@ -113,9 +113,18 @@ final class SettingsPanel: NSObject, NSWindowDelegate, NSSearchFieldDelegate {
         window.saveFrame(usingName:"BailongSettingsWindow")
         window.setFrameAutosaveName("")
         window.contentViewController = nil
+        window.toolbar = nil
+        window.delegate = nil
+        window.focusSearch = {}
+        searchField.delegate = nil
+        searchField.target = nil
+        searchResults.onOpen = { _ in }
+        searchResults.onCancel = {}
+        NotificationCenter.default.removeObserver(self)
         removeHostedPage()
         onClose(position)
     }
+    deinit { NotificationCenter.default.removeObserver(self) }
     func controlTextDidChange(_ notification:Notification) {
         guard notification.object as? NSTextField === searchField else {return}
         searchSettings()

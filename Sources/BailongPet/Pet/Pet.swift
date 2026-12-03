@@ -35,7 +35,17 @@ final class PetController: NSObject, NSMenuDelegate {
     let view = SpriteView()
     let decoder = Decoder()
     let bubble = Bubble()
-    private let progressBubble = Bubble()
+    private var loadedProgressBubble: Bubble?
+    private func ensureProgressBubble() -> Bubble {
+        if let loadedProgressBubble { return loadedProgressBubble }
+        let progressBubble = Bubble()
+        progressBubble.preferences = preferences
+        progressBubble.workspaceProvider = workspaceProvider
+        progressBubble.onVisibilityChange = { [weak self] in self?.refreshWorkspaceBars() }
+        progressBubble.onCardLayout = { [weak self] in self?.placeBubble() }
+        loadedProgressBubble = progressBubble
+        return progressBubble
+    }
     private struct ToastSnapshot:Equatable {
         let turnKey:String?
         let start:Date?
@@ -60,12 +70,14 @@ final class PetController: NSObject, NSMenuDelegate {
     var onWorkspace:() -> Void = {}
     var workspaceFrame:() -> CGRect? = {nil}
     var workspaceProvider:(String) -> (conversation:Conversation,executing:Bool)? = {_ in nil} {
-        didSet {bubble.workspaceProvider = workspaceProvider; progressBubble.workspaceProvider = workspaceProvider}
+        didSet {bubble.workspaceProvider = workspaceProvider; loadedProgressBubble?.workspaceProvider = workspaceProvider}
     }
     func refreshWorkspaceBars() {
         bubble.refreshWorkspace()
-        progressBubble.suppressWorkspace(bubble.visible && bubble.hasWorkspaceContext && bubble.relatedConversation == progressBubble.relatedConversation)
-        progressBubble.refreshWorkspace()
+        if let progressBubble = loadedProgressBubble {
+            progressBubble.suppressWorkspace(bubble.visible && bubble.hasWorkspaceContext && bubble.relatedConversation == progressBubble.relatedConversation)
+            progressBubble.refreshWorkspace()
+        }
     }
     var onCodex: (String?) -> Void = { _ in CodexConnection.openDesktop() }
     var onQuota: () -> Void = {}
@@ -107,7 +119,7 @@ final class PetController: NSObject, NSMenuDelegate {
     var quotaActive = false
     var manualHidden = false, fullscreenHidden = false, sleeping = false
     var menuOpen = false
-    var composerVisible = false {didSet {if composerVisible {progressBubble.hide()}}}
+    var composerVisible = false {didSet {if composerVisible {loadedProgressBubble?.hide()}}}
     var composerFrame:() -> CGRect? = {nil}
     private var greetingPending = true
     private var exiting = false
@@ -215,7 +227,6 @@ final class PetController: NSObject, NSMenuDelegate {
         move(constrained(position, screen: target)); activityOrigin = position
         playbackRate = preferences.speed(current.id); wasQuiet = preferences.isQuiet(); nextLeisure = now + preferences.activityInterval
         bubble.preferences = preferences
-        progressBubble.preferences = preferences
         sound = NSSound(contentsOf: Paths.resources.appendingPathComponent("sounds/click.wav"), byReference: true)
         status.button?.image = AppIcons.petTemplate
         status.button?.title = AppIcons.petTemplate == nil ? PetPreferences.productName : ""
@@ -224,8 +235,6 @@ final class PetController: NSObject, NSMenuDelegate {
         status.button?.hoverHelp = preferences.appName; refreshMenu()
         bubble.onClose = { [weak self] in self?.quotaActive = false }
         bubble.onVisibilityChange = { [weak self] in self?.refreshWorkspaceBars() }
-        progressBubble.onVisibilityChange = { [weak self] in self?.refreshWorkspaceBars() }
-        progressBubble.onCardLayout = { [weak self] in self?.placeBubble() }
         settingsActions.onPreview = { [weak self] clip in self?.preview(clip) }
         settingsActions.onLinePreview = { [weak self] clip,line in self?.preview(clip,line:line) }
         settingsActions.onMessagePreview = { [weak self] purpose in self?.showSizePreview(purpose:purpose,userRequested:true) }
@@ -515,12 +524,17 @@ final class PetController: NSObject, NSMenuDelegate {
         }
     }
     private func updateMouseHit() {
-        if gestures.isPressed { window.ignoresMouseEvents = false; return }
-        let local = view.convert(window.convertPoint(fromScreen:NSEvent.mouseLocation),from:nil)
-        let point = local.applying(transform.inverted()), rect = drawRect
-        let hit = view.bounds.contains(local) && rect.contains(point) &&
-            (currentFrame?.alpha(x:Int((point.x-rect.minX)/rect.width*512),y:Int((point.y-rect.minY)/rect.height*512)) ?? 0) > 0
-        window.ignoresMouseEvents = !hit
+        let next: Bool
+        if gestures.isPressed {
+            next = false
+        } else {
+            let local = view.convert(window.convertPoint(fromScreen:NSEvent.mouseLocation),from:nil)
+            let point = local.applying(transform.inverted()), rect = drawRect
+            let hit = view.bounds.contains(local) && rect.contains(point) &&
+                (currentFrame?.alpha(x:Int((point.x-rect.minX)/rect.width*512),y:Int((point.y-rect.minY)/rect.height*512)) ?? 0) > 0
+            next = !hit
+        }
+        if window.ignoresMouseEvents != next { window.ignoresMouseEvents = next }
     }
     private func selectFrame(at time: Double, animation: Animation) {
         if let stream = animation.stream {
@@ -762,12 +776,12 @@ final class PetController: NSObject, NSMenuDelegate {
     func dismissBubblesForComposer() {
         quotaActive = false
         if bubble.visible {bubble.hide()}
-        if progressBubble.visible {progressBubble.hide()}
+        if let progressBubble = loadedProgressBubble, progressBubble.visible {progressBubble.hide()}
     }
     func say(_ title: String, body: String = "", kind: String = "interaction", thread: String? = nil, resetText: Bool = false, purpose: MessagePurpose? = nil, personalizeTitle: Bool = true, animateHeading: Bool = false, attentionAction: Bool = false, timing: TaskTiming? = nil, question: QuestionPresentation? = nil, messageID:String? = nil, taskOverview:Bool = false,selectCard:Bool = false,approval:ApprovalPresentation? = nil,fileEdits:[FileEditSummary] = [],isUserInput:Bool = false,completionFooter:TurnCompletion? = nil,failure:AppFailure? = nil,userRequested:Bool = false,retainsQuestionDraft:Bool = false) {
         let purpose = purpose ?? (kind.hasPrefix("quota") ? .quota : kind == "task" ? .progress : .interaction)
         guard !hidden && preferences.allows(purpose) else { return }
-        if [.attention,.result,.quota].contains(purpose) {progressBubble.hide()}
+        if [.attention,.result,.quota].contains(purpose) {loadedProgressBubble?.hide()}
         let transientInteraction = purpose == .interaction && !taskOverview && thread == nil && timing == nil && question == nil && !attentionAction
         if transientInteraction && !bubble.acceptsTransientInteraction {return}
         if !kind.hasPrefix("quota") && bubble.kind.hasPrefix("quota") { quotaActive = false }
@@ -830,16 +844,16 @@ final class PetController: NSObject, NSMenuDelegate {
     }
     func showProgressToast(_ activity:TaskActivity?,key:String,timing:TaskTiming,thread:String? = nil) {
         guard let activity,activity.kind != .reply else {
-            if progressToastKey == key {progressBubble.hide(); progressToastKey = nil}; return
+            if progressToastKey == key {loadedProgressBubble?.hide(); progressToastKey = nil}; return
         }
         let content = activity.progressToast
         let snapshot = ToastSnapshot(turnKey:timing.activityKey ?? timing.key,start:timing.start,content:content)
         if activity.isToolFailure && preferences.bool("hideToolFailures") {
-            if progressToastKey == key {progressBubble.hide(); progressToastKey = nil}
+            if progressToastKey == key {loadedProgressBubble?.hide(); progressToastKey = nil}
             return
         }
         if activity.kind == .status {
-            if progressToastKey == key {progressBubble.hide(); progressToastKey = nil}
+            if progressToastKey == key {loadedProgressBubble?.hide(); progressToastKey = nil}
             guard !hidden,!composerVisible,!bubble.blocksProgressToast,!bubble.kind.hasPrefix("quota"),preferences.allows(.progress) else {return}
             guard activity.isReconnecting || toastActivities[key] != snapshot else {return}
             toastActivities[key] = snapshot
@@ -851,7 +865,7 @@ final class PetController: NSObject, NSMenuDelegate {
               preferences.bool("progressToastEnabled"),activity.visible,content.heading.visible,preferences.allows(.progress) else {return}
         guard toastActivities[key] != snapshot else {return}
         toastActivities[key] = snapshot
-        progressToastKey = key; progressBubble.showProgressToast(content,timing:timing,conversation:thread); placeBubble()
+        progressToastKey = key; ensureProgressBubble().showProgressToast(content,timing:timing,conversation:thread); placeBubble()
     }
     private var quotaRing: QuotaRingPanel?
     func setQuotaRing(_ state: QuotaRingPresentation?) {
@@ -883,7 +897,7 @@ final class PetController: NSObject, NSMenuDelegate {
             }
         }
         if bubble.visible {bubble.place(near:anchor,screen:screen,dock:dock,avoiding:obstacles)}
-        if progressBubble.visible {
+        if let progressBubble = loadedProgressBubble, progressBubble.visible {
             if bubble.blocksProgressToast || composerVisible {progressBubble.hide(); return}
             progressBubble.place(near:anchor,screen:screen,dock:dock,avoiding:obstacles)
             if bubble.visible && progressBubble.targetFrame.intersects(bubble.targetFrame) {progressBubble.hide()}
@@ -930,13 +944,13 @@ final class PetController: NSObject, NSMenuDelegate {
     }
     func stopObservingTask(_ key:String) {
         toastActivities.removeValue(forKey:key)
-        if progressToastKey == key {progressBubble.hide(); progressToastKey = nil}
+        if progressToastKey == key {loadedProgressBubble?.hide(); progressToastKey = nil}
         activeTasks.remove(key)
         if activeTasks.isEmpty && !hidden && !isDocked && !isThrowing && !gestures.isPressed {idle()}
     }
     func taskEnded(_ key: String, status: String) {
         toastActivities.removeValue(forKey:key)
-        if progressToastKey == key {progressBubble.hide(); progressToastKey = nil}
+        if progressToastKey == key {loadedProgressBubble?.hide(); progressToastKey = nil}
         bubble.finishTask(key,status:status); activeTasks.remove(key); interaction()
         if status == "completed" { soundOnce() }
         guard !hidden && !isDocked && !isThrowing && !gestures.isPressed else { return }
@@ -947,7 +961,7 @@ final class PetController: NSObject, NSMenuDelegate {
     private var fullscreenRevealOverride = false
     func checkDesktop() {
         let quiet = preferences.isQuiet()
-        if quiet != wasQuiet {wasQuiet = quiet; interaction(); if quiet && motion != nil {idle()}; if !preferences.allows(bubble.purpose) {bubble.hide()}; if !preferences.allows(.progress) {progressBubble.hide()}}
+        if quiet != wasQuiet {wasQuiet = quiet; interaction(); if quiet && motion != nil {idle()}; if !preferences.allows(bubble.purpose) {bubble.hide()}; if !preferences.allows(.progress) {loadedProgressBubble?.hide()}}
         var full = false
         let front = autoFullscreen ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
         let checksFullscreen = front != nil && front != ProcessInfo.processInfo.processIdentifier
@@ -989,19 +1003,23 @@ final class PetController: NSObject, NSMenuDelegate {
             landAfterThrow()
             animation?.stream?.pauseObservation(); diagnostics?.pausePresentationClock()
             decoder.discardOpeningCache()
+            FramePixelPool.shared.drain()
+            ConverterWorkspacePool.shared.markIdle()
             timer?.invalidate(); timer = nil
         }
         if hidden {
             gestures = PetGestureState()
             dragModifiers = []
             if pauseTime == nil {pauseTime = now}
-            window.ignoresMouseEvents = true
+            if !window.ignoresMouseEvents { window.ignoresMouseEvents = true }
             visibilityFade.hide { [weak self] in
                 guard let self, self.hidden else {return}
                 self.resetDragTilt()
                 self.view.releaseDisplayTracking()
+                FramePixelPool.shared.drain()
+                ConverterWorkspacePool.shared.markIdle()
             }
-            bubble.hide(); progressBubble.hide(); quotaActive = false; onVisibility(false)
+            bubble.hide(); loadedProgressBubble?.hide(); quotaActive = false; onVisibility(false)
         } else {
             if let pauseTime {began += now-pauseTime; resetDragTilt()}
             pauseTime = nil
@@ -1204,16 +1222,18 @@ final class PetController: NSObject, NSMenuDelegate {
             resize(Int(preferences.number("petPercent")),Int(preferences.number("bubblePercent")))
             if !bubble.refreshAppearance(),settings != nil {showSizePreview()}
         }
-        if !Set(keys).isDisjoint(with:["progressToastEnabled","showThinkingProgress","showToolProgress","hideToolFailures"]) {progressBubble.hide()}
-        if keys.contains("progressToastSeconds") {progressBubble.refreshDuration()}
-        if !Set(keys).isDisjoint(with:["petPercent","bubblePercent","messageFontSize","bubbleAspectEnabled","bubbleAspectRatio","bubbleMaterial","glassFollowsSystem","glassOpacity","bubbleMotion","appearanceMode"]) {_ = progressBubble.refreshAppearance(); placeBubble()}
+        if !Set(keys).isDisjoint(with:["progressToastEnabled","showThinkingProgress","showToolProgress","hideToolFailures"]) {loadedProgressBubble?.hide()}
+        if keys.contains("progressToastSeconds") {loadedProgressBubble?.refreshDuration()}
+        if !Set(keys).isDisjoint(with:["petPercent","bubblePercent","messageFontSize","bubbleAspectEnabled","bubbleAspectRatio","bubbleMaterial","glassFollowsSystem","glassOpacity","bubbleMotion","appearanceMode"]) {
+            if let loadedProgressBubble { _ = loadedProgressBubble.refreshAppearance(); placeBubble() }
+        }
         if keys.contains("preferredDisplay") {applyPreferredDisplay()}
         if keys.contains("rememberPosition") {savePosition()}
         if !Set(keys).isDisjoint(with:["autoMove","movementRange","quietCompanion","quietSchedule","quietStart","quietEnd"]) {
             if motion != nil {idle()}; activityOrigin = position
         }
         if keys.contains("accentStyle") || keys.contains("accentRGB") {NotificationCenter.default.post(name:AppAccent.didChange,object:nil)}
-        if !preferences.allows(bubble.purpose) {bubble.hide()}; if !preferences.allows(.progress) {progressBubble.hide()}
+        if !preferences.allows(bubble.purpose) {bubble.hide()}; if !preferences.allows(.progress) {loadedProgressBubble?.hide()}
         if !Set(keys).isDisjoint(with:["bubbleCardLimit","recentTaskCount","showTaskOverview"]) {bubble.refreshCardPreferences()}
         if !Set(keys).isDisjoint(with:["interactionSeconds","progressSeconds","resultSeconds","quotaSeconds","autoReadTime"]) {bubble.refreshDuration()}
         interaction(); checkDesktop(); refreshMenu(); onPreferencesChanged()
@@ -1242,8 +1262,8 @@ final class PetController: NSObject, NSMenuDelegate {
         timer?.invalidate(); timer = nil; desktopTimer?.invalidate(); desktopTimer = nil
         motionDisplayLink?.invalidate(); motionDisplayLink = nil
         decoder.cancel(); startup?.orderOut(nil)
-        window.ignoresMouseEvents = true
-        bubble.hide(); progressBubble.hide(); onVisibility(false)
+        if !window.ignoresMouseEvents { window.ignoresMouseEvents = true }
+        bubble.hide(); loadedProgressBubble?.hide(); onVisibility(false)
         visibilityFade.hide(completion:completion)
     }
     func close() {
@@ -1251,7 +1271,7 @@ final class PetController: NSObject, NSMenuDelegate {
         if let visibleActivity {ProcessInfo.processInfo.endActivity(visibleActivity); self.visibleActivity = nil}
         diagnostics?.stop(); visibilityFade.stop(); view.releaseDisplayTracking()
         motionDisplayLink?.invalidate(); motionDisplayLink = nil
-        startup?.orderOut(nil); timer?.invalidate(); desktopTimer?.invalidate(); gestures.cancelRecall(); decoder.close(); bubble.hide(); progressBubble.hide(); settings?.window.close()
+        startup?.orderOut(nil); timer?.invalidate(); desktopTimer?.invalidate(); gestures.cancelRecall(); decoder.close(); bubble.hide(); loadedProgressBubble?.hide(); settings?.window.close()
         for token in observationTokens { NSWorkspace.shared.notificationCenter.removeObserver(token); NotificationCenter.default.removeObserver(token) }
         NSStatusBar.system.removeStatusItem(status); window.orderOut(nil)
     }

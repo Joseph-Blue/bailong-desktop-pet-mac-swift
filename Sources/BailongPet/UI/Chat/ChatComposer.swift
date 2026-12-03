@@ -24,6 +24,8 @@ final class ChatComposer: NSObject {
     private let workspace = WorkspaceStatusView()
     private var host: NSHostingView<ComposerView>!
     private var previewID: String?
+    private var pendingRefresh: (font: NSFont, state: ChatInputState, choices: () -> [Conversation])?
+    private var pendingStatus: String?
     private var restoreFailure: (() -> Void)?
     private var sizing = false
     var onOpenWorkspace:(URL) -> Void = {_ in}
@@ -95,9 +97,11 @@ final class ChatComposer: NSObject {
         if display.closeOnRight != onRight { display.closeOnRight = onRight }
     }
     func prepareLayout() {
+        applyPendingRefreshIfNeeded()
         updateLayout(force:true)
     }
     func showComposer() {
+        applyPendingRefreshIfNeeded()
         updateLayout(force:true)
         composerMotion.show(key:true)
         workspace.update(conversation:display.state.conversation,executing:display.state.executing,visible:true)
@@ -132,7 +136,7 @@ final class ChatComposer: NSObject {
     deinit {stopDismissMonitoring()}
     func clearFailure() {
         restoreFailure = nil
-        display.failure = nil
+        if display.failure != nil { display.failure = nil }
         updateLayout()
     }
     func showFailure(_ failure:AppFailure,busy:Bool, restore:@escaping () -> Void) {
@@ -140,7 +144,13 @@ final class ChatComposer: NSObject {
         display.failure = failure
         updateLayout()
     }
-    func setStatus(_ text:String) { display.heading = text }
+    func setStatus(_ text:String) {
+        if !composerVisible && pendingRefresh != nil {
+            pendingStatus = text
+            return
+        }
+        if display.heading != text { display.heading = text }
+    }
     func setSend(enabled:Bool,help:String) {
         if display.canSend != enabled { display.canSend = enabled }
         if display.shortcut != help { display.shortcut = help }
@@ -189,10 +199,34 @@ final class ChatComposer: NSObject {
         if wasEmpty != display.preview.isEmpty {updateLayout()}
     }
     func refresh(font:NSFont,state:ChatInputState,choices:@escaping () -> [Conversation]) {
+        pendingStatus = nil
+        guard composerVisible else {
+            pendingRefresh = (font, state, choices)
+            return
+        }
+        pendingRefresh = nil
+        applyRefresh(font:font,state:state,choices:choices)
+    }
+    private func applyPendingRefreshIfNeeded() {
+        if let pending = pendingRefresh {
+            pendingRefresh = nil
+            applyRefresh(font:pending.font,state:pending.state,choices:pending.choices)
+            if let pendingStatus {
+                self.pendingStatus = nil
+                if display.heading != pendingStatus { display.heading = pendingStatus }
+            }
+            return
+        }
+        if display.state.conversation != nil {
+            updatePreview(display.state.conversation?.turns.max(by:{ $0.date < $1.date }))
+        }
+    }
+    private func applyRefresh(font:NSFont,state:ChatInputState,choices:@escaping () -> [Conversation]) {
         display.state = state
-        display.heading = state.composerTitle
+        if display.heading != state.composerTitle { display.heading = state.composerTitle }
         if display.fontSize != font.pointSize { display.fontSize = font.pointSize }
         composerEditor.update(font:font,editable:state.canEdit)
+        composerEditor.placeholder = state.kind == .project ? L10n.text(.conversation,"chatWindow.refresh.text.2") : preferences.fixedText(L10n.text(.dialogue,"dialogue.composerPlaceholder"))
         composerModel.font = font
         composerInheritedSettings.font = font
         let external = state.kind == .project
@@ -200,7 +234,9 @@ final class ChatComposer: NSObject {
         conversationPicker.conversations = choices
         workspace.update(conversation:state.conversation,executing:state.executing,visible:composerVisible)
         composerInheritedSettings.update(settings:state.modelSettings,conversation:state.conversation,notice:state.modelNote,hookModel:state.hookModel)
-        setSend(enabled:state.canSend(models:composerModel.settings),help:preferences.sendShortcut.hint)
+        let hint = preferences.sendShortcut.hint
+        setSend(enabled:state.canSend(models:composerModel.settings),help:hint)
+        composerEditor.setAccessibilityHelp(hint)
         updatePreview(state.conversation?.turns.max(by:{ $0.date < $1.date }))
     }
 }

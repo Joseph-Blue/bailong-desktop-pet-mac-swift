@@ -19,13 +19,21 @@ final class HistoryWindow: NSWindow {
     }
 }
 final class ChatInterface: NSObject, NSWindowDelegate {
-    private let composerView:ChatComposer
-    var composer:ComposerPanel {composerView.composer}
-    var composerEditor:MessageEditor {composerView.composerEditor}
-    func setComposerStatus(_ text:String) { composerView.setStatus(text) }
-    var composerVisible:Bool {composerView.composerVisible}
-    var composerFrame:NSRect {composerView.composerMotion.frame}
-    func moveComposer(to origin:NSPoint,screenFrame:CGRect? = nil) {composerView.move(to:origin,screenFrame:screenFrame)}
+    private let preferences: PetPreferences
+    private var loadedComposer: ChatComposer?
+    private var pendingComposerFont: NSFont?
+    private var pendingComposerStatus: String?
+    var hasLoadedComposer: Bool { loadedComposer != nil }
+    func isComposerWindow(_ window: NSWindow) -> Bool { loadedComposer?.composer === window }
+    var composer:ComposerPanel {ensureComposer().composer}
+    var composerEditor:MessageEditor {ensureComposer().composerEditor}
+    func setComposerStatus(_ text:String) {
+        if let loadedComposer { loadedComposer.setStatus(text) }
+        else { pendingComposerStatus = text }
+    }
+    var composerVisible:Bool {loadedComposer?.composerVisible ?? false}
+    var composerFrame:NSRect {loadedComposer?.composerMotion.frame ?? NSRect(x:0,y:0,width:ComposerDisplay.preferredWidth,height:420)}
+    func moveComposer(to origin:NSPoint,screenFrame:CGRect? = nil) {ensureComposer().move(to:origin,screenFrame:screenFrame)}
     let history = HistoryWindow(contentRect:NSRect(x:0,y:0,width:1100,height:850),styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
     let historyEditor = MessageEditor()
     private lazy var historyReadingContainer = NSView()
@@ -68,12 +76,9 @@ final class ChatInterface: NSObject, NSWindowDelegate {
     var onReleaseHistory:() -> Void = {}
     var onHistoryPage:(Conversation,[Turn]) -> Void = {_,_ in}
     var onHide: () -> Void = {}, onOpenHistory: () -> Void = {}, onRevealFolder: () -> Void = {}
-    var onComposerResize:() -> Void {
-        get {composerView.onLayoutSizeChange}
-        set {composerView.onLayoutSizeChange = newValue}
-    }
-    var presentingFolderPicker:Bool {get {composerView.presentingFolderPicker} set {composerView.presentingFolderPicker = newValue}}
-    var isPetInteraction:(NSEvent) -> Bool {get {composerView.isPetInteraction} set {composerView.isPetInteraction = newValue}}
+    var onComposerResize:() -> Void = {} { didSet { loadedComposer?.onLayoutSizeChange = onComposerResize } }
+    var presentingFolderPicker:Bool = false { didSet { loadedComposer?.presentingFolderPicker = presentingFolderPicker } }
+    var isPetInteraction:(NSEvent) -> Bool = { _ in false } { didSet { loadedComposer?.isPetInteraction = isPetInteraction } }
     private var historyInput: MessageInputBox!
     private var inputStates = [ChatEntry:ChatInputState]()
     private let drafts = ChatDraftCache()
@@ -92,28 +97,12 @@ final class ChatInterface: NSObject, NSWindowDelegate {
     private var searchDataSignature = [String]()
     override convenience init() {self.init(models:ChatModelSettings())}
     init(models: ChatModelSettings,preferences:PetPreferences = .shared) {
-        self.models = models; composerView = ChatComposer(models:composerModels,preferences:preferences)
+        self.models = models; self.preferences = preferences
         super.init()
         history.collectionBehavior.insert(.fullScreenNone)
-        composer.title = ""; history.title = PetPreferences.productName+L10n.text(.conversation,"chatWindow.heading")
-        for w in [composer as NSWindow,history] {w.isReleasedWhenClosed = false; w.delegate = self}
+        history.title = PetPreferences.productName+L10n.text(.conversation,"chatWindow.heading")
+        history.isReleasedWhenClosed = false; history.delegate = self
         history.contentMinSize = NSSize(width:760,height:600)
-        composerView.onSubmit = { [weak self] nextTurnAfter in
-            guard let self else {return}
-            self.submit(self.composerEditor,nextTurnAfter:nextTurnAfter)
-        }
-        composerView.onOpenWorkspace = { [weak self] url in self?.onOpenWorkspace(url) }
-        composerView.onFolder = { [weak self] in self?.onFolder(.composer) }
-        composerView.onNew = { [weak self] in self?.onNew(.composer) }
-        composerView.onNewDefault = { [weak self] in self?.onNewDefault(.composer) }
-        composerView.onMode = { [weak self] mode in self?.onMode(mode) }
-        composerView.onSelect = { [weak self] key in self?.onComposerSelect(key) }
-        composerView.onStop = { [weak self] in self?.stopTarget(.composer) }
-        composerView.onCheck = { [weak self] in self?.checkTarget(.composer) }
-        composerView.onHistory = { [weak self] in self?.onComposerHistory() }
-        composerView.onOpenCodex = { [weak self] in CodexConnection.openConversation(self?.inputStates[.composer]?.conversation?.threadID) }
-        composerView.onRetrySettings = { [weak self] in self?.onRetrySettings(.composer) }
-        composerView.onHide = { [weak self] in self?.onHide() }
         history.styleMask.insert(.fullSizeContentView)
         searchField.placeholderString = L10n.text(.conversation,"chatWindow.toolbar.text")
         searchField.setAccessibilityLabel(L10n.text(.conversation,"chatWindow.toolbar.text.2"))
@@ -183,19 +172,66 @@ final class ChatInterface: NSObject, NSWindowDelegate {
             openCodex:{ [weak self] in self?.goCodex() },reveal:{ [weak self] in self?.revealFolder() },
             delete:{ [weak self] in self?.deleteSelectedConversation() }))
     }
+    private func composerChoices(for kind: ConversationKind) -> () -> [Conversation] {
+        { [weak self] in
+            guard let self else {return []}
+            var pickerOrder = ConversationOrder()
+            pickerOrder.update(self.conversationSource.filter {$0.kind == kind})
+            return pickerOrder.conversations
+        }
+    }
+    private func ensureComposer() -> ChatComposer {
+        if let loadedComposer { return loadedComposer }
+        let view = ChatComposer(models:composerModels,preferences:preferences)
+        view.composer.title = ""
+        view.composer.isReleasedWhenClosed = false
+        view.composer.delegate = self
+        view.onLayoutSizeChange = onComposerResize
+        view.presentingFolderPicker = presentingFolderPicker
+        view.isPetInteraction = isPetInteraction
+        view.onSubmit = { [weak self] nextTurnAfter in
+            guard let self else {return}
+            self.submit(view.composerEditor,nextTurnAfter:nextTurnAfter)
+        }
+        view.onOpenWorkspace = { [weak self] url in self?.onOpenWorkspace(url) }
+        view.onFolder = { [weak self] in self?.onFolder(.composer) }
+        view.onNew = { [weak self] in self?.onNew(.composer) }
+        view.onNewDefault = { [weak self] in self?.onNewDefault(.composer) }
+        view.onMode = { [weak self] mode in self?.onMode(mode) }
+        view.onSelect = { [weak self] key in self?.onComposerSelect(key) }
+        view.onStop = { [weak self] in self?.stopTarget(.composer) }
+        view.onCheck = { [weak self] in self?.checkTarget(.composer) }
+        view.onHistory = { [weak self] in self?.onComposerHistory() }
+        view.onOpenCodex = { [weak self] in CodexConnection.openConversation(self?.inputStates[.composer]?.conversation?.threadID) }
+        view.onRetrySettings = { [weak self] in self?.onRetrySettings(.composer) }
+        view.onHide = { [weak self] in self?.onHide() }
+        loadedComposer = view
+        if let composerState = inputStates[.composer] {
+            let font = pendingComposerFont ?? NSFont.systemFont(ofSize:preferences.number("messageFontSize"))
+            view.refresh(font:font,state:composerState,choices:composerChoices(for:composerState.kind))
+        }
+        if let pendingComposerStatus {
+            view.setStatus(pendingComposerStatus)
+            self.pendingComposerStatus = nil
+        }
+        return view
+    }
     @objc private func updateShortcuts() {
-        let shortcut = PetPreferences.shared.sendShortcut
+        let shortcut = preferences.sendShortcut
         for entry in [ChatEntry.composer,.history] {
             let state = inputStates[entry] ?? ChatInputState()
             let hint = shortcut.hint
             let enabled = state.canSend(models:modelSettings(entry))
             if entry == .composer {
-                composerView.setSend(enabled:enabled,help:hint)
+                if let loadedComposer, loadedComposer.composerVisible {
+                    loadedComposer.setSend(enabled:enabled,help:hint)
+                    loadedComposer.composerEditor.setAccessibilityHelp(hint)
+                }
             } else {
                 if detailState.shortcut != hint { detailState.shortcut = hint }
                 if detailState.canSend != enabled { detailState.canSend = enabled }
+                historyEditor.setAccessibilityHelp(hint)
             }
-            editor(entry).setAccessibilityHelp(hint)
         }
     }
     private func stopTarget(_ entry:ChatEntry) {
@@ -207,9 +243,9 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         onCheckDelivery(key,entry)
     }
 
-    func prepareComposer() {composerView.prepareLayout()}
-    func showComposer() {composerView.showComposer()}
-    func hideComposer() {composerView.hideComposer()}
+    func prepareComposer() {ensureComposer().prepareLayout()}
+    func showComposer() {ensureComposer().showComposer()}
+    func hideComposer() {loadedComposer?.hideComposer()}
     @objc private func deleteSelectedConversation() {
         guard let selected,inputStates[.history]?.readOnly != true else {return}
         confirmDeleteConversation(selected)
@@ -220,6 +256,7 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         if detailState.inputHeight != height { detailState.inputHeight = height }
     }
     private func updateHistoryModelWidth() {
+        guard history.isVisible && !history.isMiniaturized && history.contentViewController != nil else {return}
         let model: ModelSummary = detailState.actions.external ? inheritedSettings : historyModel
         let width = model.layoutWidth
         if width != detailState.modelWidth { detailState.modelWidth = width }
@@ -323,14 +360,14 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         drafts.forget(key); models.forget(key); composerModels.forget(key)
         if selected == key {historyEditor.string = ""; renderedConversation = nil}
     }
-    func clearDrafts() {drafts.clear(); models.clearSelections(); composerModels.clearSelections(); composerEditor.string = ""; historyEditor.string = ""}
+    func clearDrafts() {drafts.clear(); models.clearSelections(); composerModels.clearSelections(); loadedComposer?.composerEditor.string = ""; historyEditor.string = ""}
     @objc private func newChat() {onNew(.history)}
     @objc private func chooseFolder() {onFolder(.history)}
     @objc private func revealFolder() {onRevealFolder()}
-    func clearFailure() {composerView.clearFailure()}
-    func showFailure(_ failure:AppFailure,restore:@escaping () -> Void) {composerView.showFailure(failure,busy:busy,restore:restore)}
+    func clearFailure() {loadedComposer?.clearFailure()}
+    func showFailure(_ failure:AppFailure,restore:@escaping () -> Void) {ensureComposer().showFailure(failure,busy:busy,restore:restore)}
     func submit(_ editor:MessageEditor,nextTurnAfter:String? = nil) {
-        let entry:ChatEntry = editor === composerEditor ? .composer : .history
+        let entry:ChatEntry = editor === loadedComposer?.composerEditor ? .composer : .history
         guard let state = inputStates[entry],state.canSend(models:modelSettings(entry)),let key = state.conversation?.key else {return}
         let text = editor.string.trimmingCharacters(in:.whitespacesAndNewlines)
         if !text.isEmpty {onSubmit(key,text,entry,nextTurnAfter)}
@@ -339,7 +376,7 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         let entry:ChatEntry = fromComposer ? .composer : .history
         drafts.clearSubmitted(key:key,entry:entry,text:text)
         guard drafts.target(entry) == key else {return false}
-        let input = editor(entry)
+        guard let input = fromComposer ? loadedComposer?.composerEditor : historyEditor else {return false}
         guard input.string.trimmingCharacters(in:.whitespacesAndNewlines) == text else {return false}
         input.string = ""
         return true
@@ -350,34 +387,45 @@ final class ChatInterface: NSObject, NSWindowDelegate {
     }
     func refresh(_ conversations:[Conversation],selected:Conversation,historyState:ChatInputState,composerState:ChatInputState) {
         for (entry,state) in [(ChatEntry.history,historyState),(.composer,composerState)] {
-            if let restored = drafts.select(state.conversation?.key,entry:entry,current:editor(entry).string) {
-                editor(entry).string = restored
-                if entry == .composer {clearFailure()}
+            let current = entry == .composer ? (loadedComposer?.composerEditor.string ?? "") : historyEditor.string
+            if let restored = drafts.select(state.conversation?.key,entry:entry,current:current) {
+                if entry == .composer {
+                    if !restored.isEmpty || loadedComposer != nil {
+                        ensureComposer().composerEditor.string = restored
+                    }
+                    clearFailure()
+                } else {
+                    historyEditor.string = restored
+                }
             }
             inputStates[entry] = state
         }
         conversationSource = conversations
         self.selected = selected.key; self.busy = historyState.runningTitle != nil
-        let historyVisible = history.isVisible && !history.isMiniaturized
-        if historyVisible {order.update(conversationSource)}
+        let messageFont = NSFont.systemFont(ofSize:preferences.number("messageFontSize"))
+        pendingComposerFont = messageFont
+        pendingComposerStatus = nil
+        loadedComposer?.refresh(font:messageFont,state:composerState,choices:composerChoices(for:composerState.kind))
+        updateShortcuts()
+        loadedComposer?.updateLayout()
+
+        let historyVisible = history.isVisible && !history.isMiniaturized && history.contentViewController != nil
+        guard historyVisible else {
+            workspaceStatus.update(conversation:selected,executing:historyState.executing,visible:false)
+            return
+        }
+        order.update(conversationSource)
         inheritedSettings.update(settings:historyState.modelSettings,conversation:selected,notice:historyState.modelNote,hookModel:historyState.hookModel)
         refreshList()
         if detailState.title != selected.title { detailState.title = selected.title }
         let help = selected.kind.title+L10n.format(.conversation,"chatWindow.refresh.text",String(describing:selected.turns.count))+selected.title
         if detailState.titleHelp != help { detailState.titleHelp = help }
-        workspaceStatus.update(conversation:selected,executing:historyState.executing,visible:historyVisible)
+        workspaceStatus.update(conversation:selected,executing:historyState.executing,visible:true)
         let canDelete = conversations.contains { $0.key == self.selected }
         if sidebarState.canDelete != canDelete { sidebarState.canDelete = canDelete }
         historyEditor.placeholder = selected.external ? L10n.text(.conversation,"chatWindow.refresh.text.2") : historyPlaceholder
-        let messageFont = NSFont.systemFont(ofSize:PetPreferences.shared.number("messageFontSize"))
         historyModel.font = messageFont; inheritedSettings.font = messageFont
         historyEditor.update(font:messageFont,editable:historyState.canEdit)
-        composerView.refresh(font:messageFont,state:composerState) { [weak self, kind = composerState.kind] in
-            guard let self else {return []}
-            var pickerOrder = ConversationOrder()
-            pickerOrder.update(self.conversationSource.filter {$0.kind == kind})
-            return pickerOrder.conversations
-        }
         historyModel.isEnabled = historyState.canEdit && !selected.external
         let title = L10n.text(.conversation, historyState.desktopPreparing ? "chatWindow.refresh.heading" : historyState.stopping ? "chatWindow.refresh.heading.2" : "chatWindow.button.2")
         let actions = HistoryDetailState.Actions(external:selected.external,canRetry:selected.external && historyState.showsModelRetry,
@@ -388,12 +436,8 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         let helpText = historyState.replyNote ?? historyState.historyNote
         if detailState.statusHelp != helpText { detailState.statusHelp = helpText }
         history.subtitle = selected.kind.title
-        if historyVisible {resizeHistoryInput()}
-        updateShortcuts()
-        composerView.updateLayout()
+        resizeHistoryInput()
         updateHistoryModelWidth()
-        composerEditor.placeholder = composerState.kind == .project ? L10n.text(.conversation,"chatWindow.refresh.text.2") : PetPreferences.shared.fixedText(L10n.text(.dialogue,"dialogue.composerPlaceholder"))
-        guard historyVisible else {return}
         let messageDirectory = selected.cwd.isEmpty ? nil : URL(fileURLWithPath:selected.cwd,isDirectory:true)
         transcript.linkBaseDirectory = {messageDirectory}
         refreshTranscript(selected)
@@ -401,7 +445,7 @@ final class ChatInterface: NSObject, NSWindowDelegate {
 
     func refreshTurn(_ turn:Turn,in conversation:Conversation,previousMessageAt:Date?,editsChanged:Bool) {
         if composerVisible,inputStates[.composer]?.conversation === conversation {
-            composerView.refreshTurn(turn,in:conversation,editsChanged:editsChanged)
+            loadedComposer?.refreshTurn(turn,in:conversation,editsChanged:editsChanged)
         }
         guard history.isVisible,!history.isMiniaturized else {return}
         var reordered = false
@@ -462,7 +506,7 @@ final class ChatInterface: NSObject, NSWindowDelegate {
         if detailState.scrolled != scrolled { detailState.scrolled = scrolled }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender == composer {hideComposer(); return false}
+        if let loadedComposer, sender == loadedComposer.composer {hideComposer(); return false}
         sender.makeFirstResponder(nil)
         return true
     }

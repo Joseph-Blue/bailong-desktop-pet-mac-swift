@@ -141,7 +141,10 @@ final class StreamingAnimation: @unchecked Sendable {
     // 后台整段预加载复用同一透明图像转换；尚未发布给串行流队列。
     func preload(isCurrent: () -> Bool, progress: (Int) -> Void) throws -> [Frame]? {
         try openReader()
-        defer { reader?.cancelReading(); reader = nil; output = nil }
+        defer {
+            reader?.cancelReading(); reader = nil; output = nil
+            ConverterWorkspacePool.shared.markIdle()
+        }
         var frames = [Frame]()
         while isCurrent() {
             // 整段预加载保留全部源帧，运行中改帧率和速度无需重新加载。

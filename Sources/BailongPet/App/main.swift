@@ -184,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, Worksp
         if let sheet = window.attachedSheet ?? (window.isSheet ? window : nil) {
             if let panel = sheet as? NSSavePanel {panel.cancel(nil)}
             else {sheet.sheetParent?.endSheet(sheet,returnCode:.cancel); sheet.orderOut(nil)}
-        } else if window === chat?.ui.composer {chat?.ui.hideComposer()}
+        } else if chat?.ui.isComposerWindow(window) == true {chat?.ui.hideComposer()}
         else if window.styleMask.contains(.closable) {window.performClose(nil)}
         else if window.canBecomeKey {window.close()}
     }

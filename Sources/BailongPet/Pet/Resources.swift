@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Darwin
 
 struct PetFailure: LocalizedError { let message: String; var errorDescription: String? { message } }
 
@@ -82,17 +83,132 @@ struct Catalog: Decodable {
     }
 }
 
+final class FramePixelPool: @unchecked Sendable {
+    static let shared = FramePixelPool()
+    private static let maxCachedSlabs = 24
+    private struct Slab {
+        let address: vm_address_t
+        let allocationSize: Int
+    }
+    private let lock = NSLock()
+    private var slabByteCount = 0
+    private var slabs = [Slab]()
+
+    static func pageAlignedSize(_ size: Int) -> Int {
+        let page = Int(vm_page_size)
+        let clamped = max(1, size)
+        return ((clamped + page - 1) / page) * page
+    }
+
+    static func deallocate(_ address: vm_address_t, size: Int) {
+        guard address != 0, size > 0 else { return }
+        vm_deallocate(mach_task_self_, address, vm_size_t(size))
+    }
+
+    deinit { drain() }
+
+    func acquire(byteCount: Int) throws -> (address: vm_address_t, allocationSize: Int) {
+        let allocationSize = Self.pageAlignedSize(byteCount)
+        let (reused, stale) = lock.withLock { () -> (Slab?, [Slab]) in
+            if slabByteCount != byteCount {
+                let stale = slabs
+                slabs.removeAll()
+                slabByteCount = byteCount
+                return (nil, stale)
+            }
+            return (slabs.popLast(), [])
+        }
+        for slab in stale { Self.deallocate(slab.address, size: slab.allocationSize) }
+        if let reused { return (reused.address, reused.allocationSize) }
+        var address: vm_address_t = 0
+        let kr = vm_allocate(mach_task_self_, &address, vm_size_t(allocationSize), VM_FLAGS_ANYWHERE)
+        guard kr == KERN_SUCCESS, address != 0 else {
+            throw PetFailure(message: L10n.text(.diagnostics,"cpuFrameConverter.frame.message.4"))
+        }
+        return (address, allocationSize)
+    }
+
+    func release(address: vm_address_t, byteCount: Int, allocationSize: Int) {
+        let keep = lock.withLock { () -> Bool in
+            guard byteCount > 0, slabByteCount == byteCount, slabs.count < Self.maxCachedSlabs else { return false }
+            slabs.append(Slab(address: address, allocationSize: allocationSize))
+            return true
+        }
+        if !keep {
+            Self.deallocate(address, size: allocationSize)
+        }
+    }
+
+    func drain() {
+        let stale = lock.withLock { () -> [Slab] in
+            let stale = slabs
+            slabs.removeAll()
+            slabByteCount = 0
+            return stale
+        }
+        for slab in stale { Self.deallocate(slab.address, size: slab.allocationSize) }
+    }
+}
+
+final class FramePixelBuffer: @unchecked Sendable {
+    let byteCount: Int
+    let allocationSize: Int
+    let pointer: UnsafeMutableRawPointer
+    private let alphaLock = NSLock()
+    private var cachedAlpha: Data?
+    var bytes: UnsafeMutablePointer<UInt8> { pointer.assumingMemoryBound(to: UInt8.self) }
+
+    init(byteCount: Int) throws {
+        precondition(byteCount > 0)
+        let (address, allocationSize) = try FramePixelPool.shared.acquire(byteCount: byteCount)
+        guard let pointer = UnsafeMutableRawPointer(bitPattern: UInt(address)) else {
+            FramePixelPool.shared.release(address: address, byteCount: byteCount, allocationSize: allocationSize)
+            throw PetFailure(message: L10n.text(.diagnostics,"cpuFrameConverter.frame.message.4"))
+        }
+        self.byteCount = byteCount
+        self.allocationSize = allocationSize
+        self.pointer = pointer
+    }
+
+    func alphaData(width: Int, height: Int, rowBytes: Int) -> Data {
+        alphaLock.withLock {
+            if let cachedAlpha { return cachedAlpha }
+            var data = Data(count: width * height)
+            let source = bytes
+            data.withUnsafeMutableBytes { destination in
+                for y in 0..<height {
+                    for x in 0..<width {
+                        destination[y * width + x] = source[y * rowBytes + x * 4 + 3]
+                    }
+                }
+            }
+            cachedAlpha = data
+            return data
+        }
+    }
+
+    deinit {
+        FramePixelPool.shared.release(
+            address: vm_address_t(UInt(bitPattern: pointer)),
+            byteCount: byteCount,
+            allocationSize: allocationSize
+        )
+    }
+}
+
 struct Frame {
     let image: CGImage
-    let pixels: Data
+    let storage: FramePixelBuffer
     let bounds: CGRect
-    var alphaOnly = false
-    var cost: Int { image.bytesPerRow * image.height + (alphaOnly ? pixels.count : 0) }
+    var cost: Int { image.bytesPerRow * image.height }
     func alpha(x: Int, y: Int) -> UInt8 {
         guard (0..<512).contains(x), (0..<512).contains(y) else { return 0 }
         let px = min(image.width - 1, x * image.width / 512)
         let py = min(image.height - 1, y * image.height / 512)
-        return pixels[alphaOnly ? py * image.width + px : py * image.bytesPerRow + px * 4 + 3]
+        return storage.bytes[py * image.bytesPerRow + px * 4 + 3]
+    }
+    var pixels: Data {
+        storage.alphaData(width: image.width, height: image.height, rowBytes: image.bytesPerRow)
     }
 }
 struct AnimationLoadTiming {
@@ -173,7 +289,10 @@ final class Decoder: @unchecked Sendable {
             openingCacheEnabled = enabled; clearOpenings()
         }
     }
-    func discardOpeningCache() { lock.withLock { clearOpenings() } }
+    func discardOpeningCache() {
+        lock.withLock { clearOpenings() }
+        FramePixelPool.shared.drain()
+    }
     private func clearOpenings() {
         openingCacheRevision += 1; openings.removeAll(); openingBytes = 0
     }
@@ -190,6 +309,8 @@ final class Decoder: @unchecked Sendable {
             self.bufferCapacity = bufferCapacity; self.preloadWhole = preloadWhole
             resident.removeAll(); clearOpenings()
         }
+        FramePixelPool.shared.drain()
+        ConverterWorkspacePool.shared.markIdle()
     }
     func cancel() {
         cancelLoad(keepingStream: false)
@@ -208,6 +329,8 @@ final class Decoder: @unchecked Sendable {
         let activeStream = lock.withLock { stream }
         cancel(); activeStream?.waitUntilStopped(); group.wait()
         lock.withLock { resident.removeAll(); clearOpenings() }
+        FramePixelPool.shared.drain()
+        ConverterWorkspacePool.shared.markIdle()
     }
     private func current(_ token: Int) -> Bool { lock.withLock { generation == token } }
     func load(_ clip: Clip, resolution: Int, fpsLimit: Double?, playbackRate: Double, cacheOpening: Bool, cleanIsolatedPixels: Bool = false,

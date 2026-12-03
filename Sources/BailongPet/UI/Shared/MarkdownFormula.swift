@@ -110,7 +110,7 @@ private final class FormulaAttachment: NSTextAttachment {
     }
 }
 
-private final class FormulaTypesetter {
+final class FormulaTypesetter {
     final class Glyph {
         let image: NSImage, width: CGFloat, height: CGFloat, depth: CGFloat
         init?(result: JSValue) {
@@ -125,22 +125,60 @@ private final class FormulaTypesetter {
 
     static let shared = FormulaTypesetter()
     private let cache = NSCache<NSString, Glyph>()
-    private let renderer: JSValue?
+    private var renderer: JSValue?
     private let lock = NSLock()
+    private let reclaimQueue = DispatchQueue(label: "bailong.formula.reclaim", qos: .utility)
+    private let idleTimeout: TimeInterval
+    private var idleReclaimWorkItem: DispatchWorkItem?
+    private var reclaimGeneration: UInt64 = 0
 
-    init() {
+    var hasActiveRenderer: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return renderer != nil
+    }
+
+    init(idleTimeout: TimeInterval = 30) {
+        self.idleTimeout = idleTimeout
         cache.countLimit = 96
         cache.totalCostLimit = 4 * 1024 * 1024
+    }
+
+    private func ensureRendererLocked() -> JSValue? {
+        if let renderer { return renderer }
         let root = Bundle.main.bundleURL.pathExtension == "app" ? Paths.resources : Paths.project.appendingPathComponent("Resources")
         do {
             let js = try String(contentsOf: root.appendingPathComponent("MathJax/tex-svg.js"), encoding: .utf8)
-            let context = JSContext()!
-            context.evaluateScript(js)
-            renderer = context.objectForKeyedSubscript("renderPetFormula")
+            let loaded: JSValue? = autoreleasepool {
+                guard let context = JSContext() else { return nil }
+                context.evaluateScript(js)
+                return context.objectForKeyedSubscript("renderPetFormula")
+            }
+            renderer = loaded
+            return loaded
         } catch {
             NSLog("无法载入公式排版资源：%@", error.localizedDescription)
             renderer = nil
+            return nil
         }
+    }
+
+    private func scheduleIdleReclaimLocked() {
+        idleReclaimWorkItem?.cancel()
+        reclaimGeneration &+= 1
+        let generation = reclaimGeneration
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard self.reclaimGeneration == generation else { return }
+            autoreleasepool {
+                self.renderer = nil
+            }
+            self.idleReclaimWorkItem = nil
+        }
+        idleReclaimWorkItem = item
+        reclaimQueue.asyncAfter(deadline: .now() + idleTimeout, execute: item)
     }
 
     func glyph(_ expression: String, display: Bool) -> Glyph? {
@@ -148,11 +186,14 @@ private final class FormulaTypesetter {
         lock.lock()
         defer { lock.unlock() }
         if let cached = cache.object(forKey: key) { return cached }
-        guard let renderer else { return nil }
-        renderer.context.exception = nil
-        guard let result = renderer.call(withArguments: [expression, display]), renderer.context.exception == nil,
-              let glyph = Glyph(result: result) else { return nil }
-        cache.setObject(glyph, forKey: key, cost: result.forProperty("svg").toString().utf8.count)
-        return glyph
+        guard let renderer = ensureRendererLocked() else { return nil }
+        scheduleIdleReclaimLocked()
+        return autoreleasepool {
+            renderer.context.exception = nil
+            guard let result = renderer.call(withArguments: [expression, display]), renderer.context.exception == nil,
+                  let glyph = Glyph(result: result) else { return nil }
+            cache.setObject(glyph, forKey: key, cost: result.forProperty("svg").toString().utf8.count)
+            return glyph
+        }
     }
 }
