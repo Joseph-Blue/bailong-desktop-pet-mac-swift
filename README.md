@@ -17,6 +17,8 @@
 
 **接收和记录消息、桌宠人设会话不受影响。**
 
+对此的修复尝试，在 [joseph/exp-prototype](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/tree/joseph/exp-prototype) 分支。功能不稳定，故暂不提供实验性分支的 Release，可自行编译并测试。
+
 
 <p align="center">
   <a href=".github/images/task-progress.svg"><img src=".github/images/task-progress.svg" alt="桌宠与任务气泡" width="380"></a>
