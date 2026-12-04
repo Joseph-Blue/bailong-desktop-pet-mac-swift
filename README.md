@@ -14,6 +14,8 @@
 
 **接收和记录消息、桌宠人设会话不受影响。**
 
+对此的修复尝试，在 [joseph/exp-prototype](https://github.com/Joseph-Blue/bailong-desktop-pet-mac-swift/tree/joseph/exp-prototype) 分支。功能不稳定，故暂不提供实验性分支的 Release，可自行编译并测试。
+
 当前 dev 分支的最新源码，妥协方案是用 Codex 桌面端自带 CLI 的 queue （排队）恢复空闲会话的回复。排队（queue）消息会在原会话开启新一轮。任务执行中，桌宠暂时发不了插话（Steer）或排队（queue），得跳回 Codex 原窗口发。
 
 新版通信方案下，项目问卷仍会在桌宠里提醒，但无法提交，不得已只能跳回codex桌面端处理。旧版通信方案，普通问卷仍可在气泡里答。审批可以试着接 PermissionRequest Hook，尝试后发现，必须主动运行一个脚本以获取权限……暂时放弃。dev 分支进行了修复尝试，但尚无关键性修复成果。
